@@ -653,6 +653,9 @@
       document.getElementById("runBtn").disabled = true;
       document.getElementById("proNote").style.display = "none";
       try {
+        // Release previous ONNX sessions to free WebGPU / WASM memory before loading a new tier
+        if (state.bbSess) { try { await state.bbSess.release(); } catch {} state.bbSess = null; }
+        if (state.headsSess) { try { await state.headsSess.release(); } catch {} state.headsSess = null; }
         const isUltra = tier === "ultra";
         const isPro = tier === "pro";
         const repo = isUltra
@@ -690,9 +693,18 @@
         state.headsSess = hRes.sess;
 
         const bbFile = isUltra ? "onnx/backbone_q4.onnx" : "onnx/backbone_q8.onnx";
-        const bbBuf = await fetchWithCacheAndProgress(`${baseUrl}/${bbFile}`, `${tier}/${bbFile}`);
-        setStatus(`4/4 Initializing <code>${bbFile}</code> on WebGPU/WASM...`);
-        const bRes = await createSessionWithWebGPU(bbBuf);
+        const bbUrl = `${baseUrl}/${bbFile}`;
+        let bRes;
+        if (!isUltra && !isPro) {
+          // Nano (57.8 MiB): safe for JS Cache API + live progress bar
+          const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
+          setStatus(`4/4 Initializing <code>${bbFile}</code> on WebGPU/WASM...`);
+          bRes = await createSessionWithWebGPU(bbBuf);
+        } else {
+          // Pro (597.5 MiB) / Ultra (373.5 MiB): pass URL directly to avoid duplicating large buffers in 32-bit WASM heap
+          setStatus(`4/4 Streaming <code>${bbFile}</code> directly into WebGPU (prevents WASM memory duplication)...`);
+          bRes = await createSessionWithWebGPU(bbUrl);
+        }
         state.bbSess = bRes.sess;
         state.provider = bRes.ep;
 
