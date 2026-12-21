@@ -35,11 +35,11 @@ SonicDecision-{Nano,Pro,Ultra}/
 │   └── heads.safetensors        # Unquantized FP16 ProtoMoE heads
 ├── onnx/
 │   ├── backbone_q8.onnx         # Compact WebGPU/edge ONNX (Nano 57.8 MiB / Pro 597.5 MiB)
-│   ├── backbone_q4.onnx         # Single-file MatMulNBits Q4 ONNX (Ultra 818.1 MiB, zero WebGPU NaN)
+│   ├── backbone_q4.onnx         # Single-file MatMulNBits Q4 + INT8 embed ONNX (Ultra 373.5 MiB, zero WebGPU NaN)
 │   └── heads.onnx               # Unified ProtoMoE routing + expert graph (all 3 tiers)
 ├── ncnn/
-│   ├── backbone.ncnn.{param,bin}# Mobile Android/iOS ncnn backbone (Nano, pnnx FP16)
-│   └── heads.ncnn.{param,bin}   # Mobile Android/iOS ncnn ProtoMoE heads (Nano)
+│   ├── backbone.ncnn.{param,bin}# Mobile Android/iOS ncnn backbone (Nano, 114.4 MiB FP16)
+│   └── heads.ncnn.{param,bin}   # Mobile Android/iOS ncnn ProtoMoE heads (Nano, 10.7 MiB FP16)
 ├── gguf/
 │   └── backbone-q8_0.gguf       # llama.cpp GGUF backbone (Ultra, 609.8 MiB)
 └── assets/                      # 6 EN/ZH benchmark charts
