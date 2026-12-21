@@ -622,10 +622,10 @@
     async function encodeOne(text, isQuery = true) {
       let formatted = text;
       if (state.tier === "ultra") {
-        // Harrier-0.6B: Instruct prefix for queries only; candidate labels stay plain text
-        formatted = isQuery
+        // Harrier-0.6B (Qwen3 last-token pooling) REQUIRES trailing <|endoftext|> EOS token!
+        formatted = (isQuery
           ? `Instruct: Classify the text into the best matching category.\nQuery: ${text}`
-          : text;
+          : text) + "<|endoftext|>";
       } else if (state.tier === "nano") {
         formatted = (text.startsWith("query:") || text.startsWith("passage:")) ? text : `query: ${text}`;
       }
