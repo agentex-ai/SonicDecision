@@ -92,6 +92,18 @@ class VisionBridge(nn.Module):
         )
         self.dino = Dinov2Model(dino_cfg)
         dino_sd = dequant_state_dict(raw, "dino.")
+        target_keys = set(self.dino.state_dict().keys())
+        if any("attention.attention.query" in k for k in target_keys):
+            remapped = {}
+            for k, v in dino_sd.items():
+                nk = (
+                    k.replace(".attention.q_proj.", ".attention.attention.query.")
+                    .replace(".attention.k_proj.", ".attention.attention.key.")
+                    .replace(".attention.v_proj.", ".attention.attention.value.")
+                    .replace(".attention.o_proj.", ".attention.output.dense.")
+                )
+                remapped[nk] = v
+            dino_sd = remapped
         self.dino.load_state_dict(dino_sd, strict=True)
 
         self.proj = nn.Module()
