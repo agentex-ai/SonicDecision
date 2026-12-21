@@ -158,7 +158,11 @@
         <span id="statusText"></span>
       </div>
       <div class="controls">
-        <span id="epBadge" class="ep-pill">🧩 WASM SIMD</span>
+        <select id="epSel" title="Execution Backend">
+          <option value="auto" selected>⚡ Auto (Ultra→WebGPU / Nano·Pro→WASM)</option>
+          <option value="webgpu">⚡ WebGPU (GPU)</option>
+          <option value="wasm">🧩 WASM SIMD (CPU)</option>
+        </select>
         <select id="tierSel"></select>
         <button id="loadBtn" class="primary">⚡ Load Model</button>
       </div>
@@ -221,11 +225,12 @@
   </div>
 
   <script type="module">
-    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs";
+    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.mjs";
     import { AutoTokenizer, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
 
     env.allowLocalModels = false;
     ort.env.wasm.simd = true;
+    const HAS_WEBGPU = typeof navigator !== "undefined" && !!navigator.gpu;
 
     const I18N = {
       en: {
@@ -400,8 +405,10 @@
       }
     };
 
-    const epBadge = document.getElementById("epBadge");
-    epBadge.textContent = "🧩 WASM SIMD Ready";
+    const epSel = document.getElementById("epSel");
+    if (!HAS_WEBGPU) {
+      epSel.value = "wasm";
+    }
 
     let curLang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
 
@@ -606,7 +613,17 @@
       }
     }
 
-    async function createSessionWasm(source, extraOpts = {}) {
+    async function createSessionForTier(source, tier, extraOpts = {}) {
+      const pref = epSel.value;
+      const wantGpu = HAS_WEBGPU && (pref === "webgpu" || (pref === "auto" && tier === "ultra"));
+      if (wantGpu) {
+        try {
+          const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["webgpu"] });
+          return { sess: s, ep: "webgpu" };
+        } catch (e) {
+          console.warn("WebGPU fallback to WASM:", e);
+        }
+      }
       const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["wasm"] });
       return { sess: s, ep: "wasm" };
     }
@@ -690,7 +707,7 @@
         state.tokenizer = await AutoTokenizer.from_pretrained(tokRepo);
 
         setStatus(`3/4 Loading <code>onnx/heads.onnx</code>...`);
-        const hRes = await createSessionWasm(`${baseUrl}/onnx/heads.onnx`);
+        const hRes = await createSessionForTier(`${baseUrl}/onnx/heads.onnx`, "nano");
         state.headsSess = hRes.sess;
 
         const bbFile = "onnx/backbone_wasm_q4.onnx";
@@ -699,20 +716,19 @@
         if (!isUltra) {
           // Nano (30.0 MiB) & Pro (135.3 MiB): Cache API persistent cache + live progress bar
           const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
-          setStatus(`4/4 Initializing <code>${bbFile}</code> on WASM SIMD...`);
-          bRes = await createSessionWasm(bbBuf);
+          setStatus(`4/4 Initializing <code>${bbFile}</code>...`);
+          bRes = await createSessionForTier(bbBuf, tier);
         } else {
-          // Ultra (299.0 MiB): stream by URL directly
-          setStatus(`4/4 Streaming <code>${bbFile}</code> (299.0 MiB Q4) into WASM SIMD...`);
-          bRes = await createSessionWasm(bbUrl);
+          // Ultra (299.0 MiB): stream by URL directly (uses WebGPU in Auto/WebGPU mode!)
+          setStatus(`4/4 Streaming <code>${bbFile}</code> (299.0 MiB Q4) into ${HAS_WEBGPU && epSel.value !== "wasm" ? "WebGPU" : "WASM SIMD"}...`);
+          bRes = await createSessionForTier(bbUrl, tier);
         }
         state.bbSess = bRes.sess;
         state.provider = bRes.ep;
 
         state.ready = true;
         document.getElementById("runBtn").disabled = false;
-        epBadge.textContent = "🧩 WASM SIMD Active";
-        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>WASM SIMD</b>)!`, true);
+        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
         runInference();
       } catch (err) {
         console.error(err);
