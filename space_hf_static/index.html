@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>⚡ SonicDecision — Browser WebGPU Demo</title>
+  <title>⚡ SonicDecision — Browser ONNX Demo</title>
   <style>
     :root {
       --bg: #090d16;
@@ -135,8 +135,8 @@
   <div class="wrap">
     <header>
       <div>
-        <h1 id="titleEl">⚡ SonicDecision — Browser WebGPU Demo</h1>
-        <div class="sub" id="subEl">100% Client-Side <code>onnxruntime-web</code> (<b>WebGPU</b> first / WASM fallback) · Multilingual System-1 Decision Router</div>
+        <h1 id="titleEl">⚡ SonicDecision — Browser ONNX Demo</h1>
+        <div class="sub" id="subEl">100% Client-Side <code>onnxruntime-web</code> (WASM SIMD) · Multilingual System-1 Decision Router</div>
       </div>
       <div class="badges">
         <div class="lang-switch" aria-label="Language switch">
@@ -158,7 +158,7 @@
         <span id="statusText"></span>
       </div>
       <div class="controls">
-        <span id="epBadge" class="ep-pill">Detecting WebGPU...</span>
+        <span id="epBadge" class="ep-pill">🧩 WASM SIMD</span>
         <select id="tierSel"></select>
         <button id="loadBtn" class="primary">⚡ Load Model</button>
       </div>
@@ -221,18 +221,18 @@
   </div>
 
   <script type="module">
-    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.mjs";
+    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs";
     import { AutoTokenizer, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
 
     env.allowLocalModels = false;
-    const HAS_WEBGPU = typeof navigator !== "undefined" && !!navigator.gpu;
+    ort.env.wasm.simd = true;
 
     const I18N = {
       en: {
-        title: "⚡ SonicDecision — Browser WebGPU Demo",
-        sub: "100% Client-Side <code>onnxruntime-web</code> (<b>WebGPU</b> first / WASM fallback) · Multilingual System-1 Decision Router",
+        title: "⚡ SonicDecision — Browser ONNX Demo",
+        sub: "100% Client-Side <code>onnxruntime-web</code> (WASM SIMD) · Multilingual System-1 Decision Router",
         studioBadge: "🎬 Image/Video Studio",
-        idleStatus: "Select a tier and click <b>Load Model</b> to run live inference locally in your browser (WebGPU).",
+        idleStatus: "Select a tier and click <b>Load Model</b> to run live inference locally in your browser (100% client-side WASM).",
         loadBtn: "⚡ Load Model",
         runBtn: "⚡ Run Decision",
         tabText: "📝 Text Decision",
@@ -245,9 +245,9 @@
         lblPresets: "One-Click English Presets",
         readyBadge: "Ready — Click Load Model above to run live browser inference",
         tiers: [
-          ["nano", "SonicDecision-Nano (114.8 MiB FP16 ONNX · Fastest)"],
-          ["ultra", "SonicDecision-Ultra (373.5 MiB Q4 ONNX · Best Acc)"],
-          ["pro", "SonicDecision-Pro (597.5 MiB Q8 ONNX · 256K RoPE)"]
+          ["nano", "SonicDecision-Nano (114.8 MiB FP16 · Fastest)"],
+          ["pro", "SonicDecision-Pro (334.2 MiB Slim · 256K RoPE)"],
+          ["ultra", "SonicDecision-Ultra (373.5 MiB Q4 · Best Acc)"]
         ],
         modes: [
           ["choice", "Choice — Custom 2–255 Candidate Classification"],
@@ -314,10 +314,10 @@
         ]
       },
       zh: {
-        title: "⚡ SonicDecision — 浏览器 WebGPU 实时体验",
-        sub: "100% 浏览器本地 <code>onnxruntime-web</code>（<b>WebGPU</b> 优先 / WASM 自动回退）· 多语言 System-1 决策路由",
+        title: "⚡ SonicDecision — 浏览器本地实时体验",
+        sub: "100% 浏览器本地 <code>onnxruntime-web</code>（WASM SIMD，跨端零兼容问题）· 多语言 System-1 决策路由",
         studioBadge: "🎬 图像/视频创空间",
-        idleStatus: "选择模型档位并点击 <b>加载模型</b>，即可在本地浏览器（WebGPU）实时运行推理。",
+        idleStatus: "选择模型档位并点击 <b>加载模型</b>，即可在本地浏览器（WASM）实时运行推理，无需任何服务器。",
         loadBtn: "⚡ 加载模型",
         runBtn: "⚡ 运行决策",
         tabText: "📝 文本决策",
@@ -330,9 +330,9 @@
         lblPresets: "一键中文案例",
         readyBadge: "就绪 — 点击上方「加载模型」开始浏览器实时推理",
         tiers: [
-          ["nano", "SonicDecision-Nano（114.8 MiB FP16 零损 · 极速推荐）"],
-          ["ultra", "SonicDecision-Ultra（373.5 MiB Q4 瘦身 · 最高精度）"],
-          ["pro", "SonicDecision-Pro（597.5 MiB Q8 · 256K RoPE）"]
+          ["nano", "SonicDecision-Nano（114.8 MiB FP16 · 极速推荐）"],
+          ["pro", "SonicDecision-Pro（334.2 MiB 瘦身 · 256K RoPE）"],
+          ["ultra", "SonicDecision-Ultra（373.5 MiB Q4 · 最高精度）"]
         ],
         modes: [
           ["choice", "Choice — 自定义 2–255 候选分类路由"],
@@ -401,7 +401,7 @@
     };
 
     const epBadge = document.getElementById("epBadge");
-    epBadge.textContent = HAS_WEBGPU ? "⚡ WebGPU Ready" : "🧩 WASM Fallback";
+    epBadge.textContent = "🧩 WASM SIMD Ready";
 
     let curLang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
 
@@ -606,15 +606,7 @@
       }
     }
 
-    async function createSessionWithWebGPU(source, extraOpts = {}) {
-      if (HAS_WEBGPU) {
-        try {
-          const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["webgpu"] });
-          return { sess: s, ep: "webgpu" };
-        } catch (e) {
-          console.warn("WebGPU fallback to WASM:", e);
-        }
-      }
+    async function createSessionWasm(source, extraOpts = {}) {
       const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["wasm"] });
       return { sess: s, ep: "wasm" };
     }
@@ -698,29 +690,29 @@
         state.tokenizer = await AutoTokenizer.from_pretrained(tokRepo);
 
         setStatus(`3/4 Loading <code>onnx/heads.onnx</code>...`);
-        const hRes = await createSessionWithWebGPU(`${baseUrl}/onnx/heads.onnx`);
+        const hRes = await createSessionWasm(`${baseUrl}/onnx/heads.onnx`);
         state.headsSess = hRes.sess;
 
-        const bbFile = isUltra ? "onnx/backbone_q4.onnx" : (isPro ? "onnx/backbone_q8.onnx" : "onnx/backbone_fp16.onnx");
+        const bbFile = isUltra ? "onnx/backbone_q4.onnx" : (isPro ? "onnx/backbone_q4.onnx" : "onnx/backbone_fp16.onnx");
         const bbUrl = `${baseUrl}/${bbFile}`;
         let bRes;
         if (!isUltra && !isPro) {
           // Nano (114.8 MiB FP16): Cache API persistent cache + live progress bar
           const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
-          setStatus(`4/4 Initializing <code>${bbFile}</code> on WebGPU/WASM...`);
-          bRes = await createSessionWithWebGPU(bbBuf);
+          setStatus(`4/4 Initializing <code>${bbFile}</code> on WASM SIMD...`);
+          bRes = await createSessionWasm(bbBuf);
         } else {
-          // Ultra (373.5 MiB) & Pro (597.5 MiB): stream by URL directly to avoid 32-bit WASM buffer duplication
-          setStatus(`4/4 Streaming <code>${bbFile}</code> (${isUltra ? "373.5 MiB Q4" : "597.5 MiB Q8"}) directly into WebGPU...`);
-          bRes = await createSessionWithWebGPU(bbUrl);
+          // Pro (334.2 MiB) & Ultra (373.5 MiB): stream by URL directly
+          setStatus(`4/4 Streaming <code>${bbFile}</code> (${isUltra ? "373.5 MiB Q4" : "334.2 MiB Slim"}) into WASM SIMD...`);
+          bRes = await createSessionWasm(bbUrl);
         }
         state.bbSess = bRes.sess;
         state.provider = bRes.ep;
 
         state.ready = true;
         document.getElementById("runBtn").disabled = false;
-        epBadge.textContent = state.provider === "webgpu" ? "⚡ WebGPU Active" : "🧩 WASM Active";
-        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
+        epBadge.textContent = "🧩 WASM SIMD Active";
+        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>WASM SIMD</b>)!`, true);
         runInference();
       } catch (err) {
         console.error(err);
