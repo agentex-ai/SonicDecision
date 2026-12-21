@@ -32,8 +32,8 @@ SonicDecision-{Nano,Pro,Ultra}/
 │   ├── backbone.safetensors     # 未量化 FP16 原版底座（便于二次微调/再量化）
 │   └── heads.safetensors        # 未量化 FP16 专家头
 ├── onnx/
-│   ├── backbone_q8.onnx         # 紧凑量化 ONNX（Nano 57.8 MiB / Pro 597.5 MiB）
-│   ├── backbone_q4.onnx         # 单文件 MatMulNBits Q4 + INT8 词表 ONNX（Ultra 373.5 MiB）
+│   ├── backbone_wasm_q4.onnx    # 极致单文件 WASM Q4 ONNX（Nano 30.0 MiB / Pro 135.3 MiB / Ultra 299.0 MiB）
+│   ├── backbone_fp16.onnx       # 零损 FP16 ONNX（Nano 114.8 MiB）
 │   └── heads.onnx               # 统一 ProtoMoE 路由 + 专家投影计算图（全三档）
 ├── ncnn/
 │   ├── backbone.ncnn.{param,bin}# 手机端 Android/iOS ncnn 底座（Nano，114.4 MiB FP16）
