@@ -1,15 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>⚡ SonicDecision — Browser ONNX System-1 Demo</title>
+  <title>⚡ SonicDecision — Browser WebGPU ONNX Demo</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --panel: #131a2e;
-      --panel-2: #1a2340;
-      --border: #2a3761;
+      --bg: #090d16;
+      --panel: #111829;
+      --panel-2: #18223a;
+      --border: #28365c;
       --text: #e8eefc;
       --muted: #93a4cc;
       --accent: #6366f1;
@@ -25,13 +25,13 @@
       color: var(--text);
       line-height: 1.5;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 56px; }
+    .wrap { max-width: 1140px; margin: 0 auto; padding: 26px 20px 56px; }
     header {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
-      padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 22px;
+      padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
     }
-    h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+    h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
     .badges { display: flex; flex-wrap: wrap; gap: 8px; }
     .badge {
       display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
@@ -44,11 +44,11 @@
       background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
       padding: 12px 16px; margin-bottom: 20px;
     }
-    .status-left { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+    .status-left { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; flex: 1; min-width: 240px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
     .dot.ready { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
-    .token-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    input[type="password"], input[type="text"], textarea, select {
+    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    select, textarea {
       background: #0d1426; color: var(--text); border: 1px solid var(--border);
       border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 0.9rem;
     }
@@ -62,8 +62,14 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     button.ghost {
       background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-weight: 500;
+      padding: 7px 12px; font-size: 0.84rem;
     }
     button.ghost:hover { border-color: var(--cyan); color: var(--cyan); }
+    .ep-pill {
+      display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.76rem; font-weight: 700; background: rgba(34,211,238,0.14);
+      color: var(--cyan); border: 1px solid rgba(34,211,238,0.35);
+    }
     .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
     .tab-btn {
       background: var(--panel); border: 1px solid var(--border); color: var(--muted);
@@ -72,20 +78,20 @@
     .tab-btn.active { background: var(--panel-2); border-color: var(--cyan); color: var(--text); }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
-    .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; }
+    .grid { display: grid; grid-template-columns: 1.28fr 1fr; gap: 18px; }
     @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
     .card {
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
     }
     .label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--muted); margin: 10px 0 6px; }
-    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .bar-row { margin-bottom: 10px; }
     .bar-head { display: flex; justify-content: space-between; font-size: 0.86rem; margin-bottom: 4px; }
     .bar-bg { height: 10px; background: #0d1426; border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--cyan)); border-radius: 999px; transition: width 0.25s ease; }
     .pill {
-      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
-      margin-bottom: 10px;
+      display: inline-block; padding: 5px 11px; border-radius: 999px; font-size: 0.82rem; font-weight: 700;
+      margin-bottom: 12px;
     }
     .pill.ok { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
     .pill.warn { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
@@ -102,123 +108,140 @@
     table.lineup { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     table.lineup th, table.lineup td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; }
     table.lineup th { color: var(--cyan); }
+    .note-box {
+      margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 0.84rem;
+      background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.35); color: #c7d2fe;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
       <div>
-        <h1>⚡ SonicDecision — Client-Side Browser Demo</h1>
-        <div class="sub">100% In-Browser <code>onnxruntime-web</code> (WASM) · <code>SonicDecision-Nano</code> · Bilingual EN+ZH · Calibrated System-2 Escalation</div>
+        <h1>⚡ SonicDecision — Browser WebGPU Demo</h1>
+        <div class="sub">100% 浏览器本地 <code>onnxruntime-web</code>（<b>WebGPU</b> 优先 / WASM 自动回退）· 中英双语 System-1 决策路由与校准级联</div>
       </div>
       <div class="badges">
-        <a class="badge" href="https://modelscope.cn/studios/agentex/SonicDecision-Demo" target="_blank">🎬 Full Image/Video Gradio (ModelScope)</a>
+        <a class="badge" href="https://sonicdecision-docs.vercel.app" target="_blank">📚 Docs</a>
+        <a class="badge" href="https://modelscope.cn/studios/agentex/SonicDecision-Demo" target="_blank">🎬 Image/Video Studio</a>
         <a class="badge" href="https://huggingface.co/agentex-ai/SonicDecision-Nano" target="_blank">🤗 Nano</a>
         <a class="badge" href="https://huggingface.co/agentex-ai/SonicDecision-Pro" target="_blank">🤗 Pro</a>
         <a class="badge" href="https://huggingface.co/agentex-ai/SonicDecision-Ultra" target="_blank">🤗 Ultra</a>
-        <a class="badge" href="https://github.com/agentex-ai/SonicDecision" target="_blank">GitHub SDKs</a>
+        <a class="badge" href="https://github.com/agentex-ai/SonicDecision" target="_blank">GitHub</a>
       </div>
     </header>
 
     <div class="status-bar">
       <div class="status-left">
         <span id="statusDot" class="dot"></span>
-        <span id="statusText">Click <b>Load Nano ONNX in Browser</b> to run real client-side inference (~250 MiB cached locally).</span>
+        <span id="statusText">选择模型档位并点击 <b>Load Model</b>，即可在本地浏览器（WebGPU）实时运行推理。</span>
       </div>
-      <div class="token-box">
-        <input id="hfToken" type="password" placeholder="Optional HF Token (only if repo is private)" style="width:270px" />
-        <button id="loadBtn">⚡ Load Nano ONNX in Browser</button>
+      <div class="controls">
+        <span id="epBadge" class="ep-pill">Detecting WebGPU...</span>
+        <select id="tierSel">
+          <option value="nano" selected>SonicDecision-Nano (250 MiB ONNX · 极速推荐)</option>
+          <option value="ultra">SonicDecision-Ultra (2.3 GB ONNX · WebGPU 高精度)</option>
+          <option value="pro">SonicDecision-Pro (256K RoPE · 服务端/本地运行)</option>
+        </select>
+        <button id="loadBtn">⚡ Load Model</button>
       </div>
     </div>
 
     <div class="tabs">
-      <button class="tab-btn active" data-tab="text">📝 Text Decision (EN + ZH)</button>
-      <button class="tab-btn" data-tab="media">🖼️ Image & 🎬 Video Presets</button>
-      <button class="tab-btn" data-tab="lineup">📊 3-Tier Lineup</button>
+      <button class="tab-btn active" data-tab="text">📝 文本决策 / Text Decision (中英双语)</button>
+      <button class="tab-btn" data-tab="media">🖼️ 图像 & 🎬 视频案例 / Media Presets</button>
+      <button class="tab-btn" data-tab="lineup">📊 三档模型对比 / 3-Tier Lineup</button>
     </div>
 
     <section id="tab-text" class="tab-panel active">
       <div class="grid">
         <div class="card">
-          <span class="label">Decision Primitive</span>
+          <span class="label">决策原语 / Decision Primitive</span>
           <select id="modeSel" style="width:100%">
-            <option value="choice">Choice (Custom 2–255 Menu)</option>
-            <option value="noul">Noul (True / False Boolean Guard)</option>
-            <option value="score">Score (1–5 Ordinal Rating)</option>
+            <option value="choice">Choice — 自定义 2–255 候选分类路由</option>
+            <option value="noul">Noul — True / False 布尔护栏与幻觉核验</option>
+            <option value="score">Score — 1–5 有序评分与期望分值</option>
           </select>
 
-          <span class="label">Input Prompt / Context (English or 中文)</span>
-          <textarea id="promptIn" rows="3">NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.</textarea>
+          <span class="label">输入文本 / Context（支持中文与英文）</span>
+          <textarea id="promptIn" rows="3">帮我定一个明天早上七点半的闹钟，并提醒我带雨伞。</textarea>
 
-          <span class="label">Candidate Menu (one per line, used in Choice mode)</span>
-          <textarea id="labelsIn" rows="5">World
-Sports
-Business
-Sci/Tech</textarea>
+          <span class="label">候选标签菜单（每行一个选项，Choice 模式生效）</span>
+          <textarea id="labelsIn" rows="5">播放音乐 (play_music)
+查询天气 (weather_query)
+设置闹钟 (alarm_set)
+发送邮件 (email_send)
+日程安排 (calendar_set)</textarea>
 
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px; gap:12px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px; gap:12px; flex-wrap:wrap;">
             <label style="font-size:0.84rem; color:var(--muted);">
-              System-2 Escalation Threshold (<code>p_max</code>): <strong id="thrVal">0.60</strong>
+              System-2 级联阈值 (<code>p_max</code>): <strong id="thrVal">0.60</strong>
               <input id="thrSlider" type="range" min="0.30" max="0.95" step="0.05" value="0.60" style="vertical-align:middle; margin-left:8px;" />
             </label>
             <button id="runBtn" disabled>⚡ Run Decision</button>
           </div>
 
-          <span class="label" style="margin-top:16px;">One-Click Bilingual Presets</span>
-          <div class="presets" id="presetBtns"></div>
+          <span class="label" style="margin-top:16px;">一键中文案例 / Chinese Presets</span>
+          <div class="presets" id="zhPresets"></div>
+
+          <span class="label" style="margin-top:12px;">一键英文案例 / English Presets</span>
+          <div class="presets" id="enPresets"></div>
         </div>
 
         <div class="card">
-          <div id="resultBadge" class="pill ok">Ready — Load model to run live inference</div>
+          <div id="resultBadge" class="pill ok">就绪 — 点击右上角 Load Model 开始浏览器实时推理</div>
           <div id="bars"></div>
           <table class="kv" id="metricsTbl">
-            <tr><td>Top Decision</td><td>—</td></tr>
-            <tr><td>Calibrated Confidence (<code>p_max</code>)</td><td>—</td></tr>
-            <tr><td>Top-1 vs Top-2 Margin</td><td>—</td></tr>
-            <tr><td>Route / Gate Sim</td><td>—</td></tr>
-            <tr><td>Browser WASM Latency</td><td>—</td></tr>
+            <tr><td>当前模型 / 执行后端</td><td>—</td></tr>
+            <tr><td>最高决策 (Top Decision)</td><td>—</td></tr>
+            <tr><td>校准置信度 (<code>p_max</code>)</td><td>—</td></tr>
+            <tr><td>Top-1 / Top-2 边际 (Margin)</td><td>—</td></tr>
+            <tr><td>路由路径 / 门控相似度</td><td>—</td></tr>
+            <tr><td>浏览器端到端耗时</td><td>—</td></tr>
           </table>
+          <div id="proNote" class="note-box" style="display:none;">
+            <b>SonicDecision-Pro (`200.2 MiB`, 原生 256K RoPE + 多模态)</b> 使用自定义 Triton RoPE 底座，仓库提供 <code>backbone.safetensors</code> + <code>onnx/heads.onnx</code> + <code>onnx/pair_scorer.onnx</code>（不含浏览器侧 <code>backbone.onnx</code>）。请通过 Python SDK 或本地部署运行 Pro，或在上方选择 <b>Nano</b> / <b>Ultra</b> 直接在浏览器 WebGPU 中运行！
+          </div>
         </div>
       </div>
     </section>
 
     <section id="tab-media" class="tab-panel">
       <div class="card" style="margin-bottom:16px;">
-        <strong>🖼️ Image Zero-Shot & 🎬 4-Frame Video Presets (`DINOv2-small` Vision Bridge)</strong>
+        <strong>🖼️ 图像零样本 & 🎬 4 帧视频分类案例（`DINOv2-small` 视觉桥）</strong>
         <p style="color:var(--muted); margin:6px 0 12px; font-size:0.9rem;">
-          Below are the bundled photorealistic image &amp; H.264 video presets verified on <code>SonicDecision-Nano</code> (`CIFAR-100 86.70%`, `4-Frame Video 97.0%`).
-          Launch the full interactive Gradio app with live image/video upload on our free ModelScope Studio:
+          以下为内置高清实景图像与 H.264 短视频测试集（<code>Nano</code> 全量 CIFAR-100 <b>86.70%</b> / 4 帧视频 <b>97.0%</b>；<code>Ultra</code> 全量 CIFAR-100 <b>86.71%</b> / 4 帧视频 <b>99.0%</b>）。上传自定义图片与视频请前往 ModelScope 创空间：
         </p>
-        <a class="badge" style="border-color:var(--cyan); color:var(--cyan);" href="https://modelscope.cn/studios/agentex/SonicDecision-Demo" target="_blank">🚀 Open Interactive Image & Video Demo on ModelScope Studio</a>
+        <a class="badge" style="border-color:var(--cyan); color:var(--cyan);" href="https://modelscope.cn/studios/agentex/SonicDecision-Demo" target="_blank">🚀 打开 ModelScope 图像/视频交互版</a>
       </div>
       <div class="media-grid">
         <div class="media-card">
-          <img src="./examples/images/cat.jpg" alt="Orange cat" />
-          <div class="cap"><strong>cat.jpg</strong>Zero-shot EN/ZH animal vs object classification (`DINOv2-small` bridge)</div>
+          <img src="./examples/images/cat.jpg" alt="橘猫" />
+          <div class="cap"><strong>cat.jpg</strong>中英文零样本动物/物体分类</div>
         </div>
         <div class="media-card">
-          <img src="./examples/images/sports_car.jpg" alt="Red sports car" />
-          <div class="cap"><strong>sports_car.jpg</strong>Automotive scene classification (`98.5 ms` CPU)</div>
+          <img src="./examples/images/sports_car.jpg" alt="红色跑车" />
+          <div class="cap"><strong>sports_car.jpg</strong>海滨公路跑车场景分类（CPU 98.5 ms）</div>
         </div>
         <div class="media-card">
-          <img src="./examples/images/ramen.jpg" alt="Japanese ramen" />
-          <div class="cap"><strong>ramen.jpg</strong>Fine-grained culinary &amp; dish classification</div>
+          <img src="./examples/images/ramen.jpg" alt="日式拉面" />
+          <div class="cap"><strong>ramen.jpg</strong>细粒度美食与菜品零样本分类</div>
         </div>
         <div class="media-card">
-          <img src="./examples/images/mountain.jpg" alt="Alpine mountain" />
-          <div class="cap"><strong>mountain.jpg</strong>Natural landscape &amp; scene routing</div>
+          <img src="./examples/images/mountain.jpg" alt="雪山冰川湖" />
+          <div class="cap"><strong>mountain.jpg</strong>自然风光与地貌分类</div>
         </div>
         <div class="media-card">
           <video src="./examples/videos/alpine_lake_drone.mp4" controls muted loop playsinline></video>
-          <div class="cap"><strong>alpine_lake_drone.mp4</strong>4-Frame uniform temporal pooling (`656 ms` CPU)</div>
+          <div class="cap"><strong>alpine_lake_drone.mp4</strong>4 帧均匀采样时序池化（雪山航拍）</div>
         </div>
         <div class="media-card">
           <video src="./examples/videos/orange_cat_window.mp4" controls muted loop playsinline></video>
-          <div class="cap"><strong>orange_cat_window.mp4</strong>4-Frame bilingual EN/ZH video classification</div>
+          <div class="cap"><strong>orange_cat_window.mp4</strong>4 帧双语视频场景分类（窗边橘猫）</div>
         </div>
         <div class="media-card">
           <video src="./examples/videos/ramen_closeup.mp4" controls muted loop playsinline></video>
-          <div class="cap"><strong>ramen_closeup.mp4</strong>4-Frame culinary action / close-up clip</div>
+          <div class="cap"><strong>ramen_closeup.mp4</strong>4 帧美食特写视频分类</div>
         </div>
       </div>
     </section>
@@ -228,45 +251,45 @@ Sci/Tech</textarea>
         <table class="lineup">
           <thead>
             <tr>
-              <th>Tier</th>
-              <th>Footprint</th>
-              <th>Full Jev (24,245)</th>
-              <th>Unseen OOD (600)</th>
-              <th>Image (CIFAR-100)</th>
-              <th>Video (4-Frame)</th>
-              <th>Context</th>
+              <th>档位</th>
+              <th>体积</th>
+              <th>24,245 全量基准</th>
+              <th>600 零泄露 OOD</th>
+              <th>图像 (CIFAR-100)</th>
+              <th>视频 (4-Frame)</th>
+              <th>上下文</th>
               <th>ECE-15</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><a href="https://huggingface.co/agentex-ai/SonicDecision-Nano" target="_blank" style="color:var(--cyan);">SonicDecision-Nano</a></td>
-              <td>63.5 MiB (+23.1 vis)</td>
+              <td>63.5 MiB (+23.1 视觉)</td>
               <td>82.11%</td>
               <td>70.33%</td>
               <td>86.70%</td>
               <td>97.0%</td>
-              <td>512 (64K chunk)</td>
+              <td>512 (64K 分块)</td>
               <td>0.0712</td>
             </tr>
             <tr>
               <td><a href="https://huggingface.co/agentex-ai/SonicDecision-Pro" target="_blank" style="color:var(--cyan);">SonicDecision-Pro ★</a></td>
-              <td>200.2 MiB (native MM)</td>
+              <td>200.2 MiB (原生多模态)</td>
               <td>83.75%</td>
               <td>74.33%</td>
               <td>71.5%</td>
               <td>91.0%</td>
-              <td><strong>256K native</strong></td>
+              <td><strong>256K 原生</strong></td>
               <td>0.0616</td>
             </tr>
             <tr>
               <td><a href="https://huggingface.co/agentex-ai/SonicDecision-Ultra" target="_blank" style="color:var(--cyan);">SonicDecision-Ultra 🔥</a></td>
-              <td>327.3 MiB (+23.8 vis)</td>
+              <td>327.3 MiB (+23.8 视觉)</td>
               <td><strong>85.95%</strong></td>
               <td><strong>87.67%</strong></td>
               <td><strong>86.71%</strong></td>
               <td><strong>99.0%</strong></td>
-              <td>32K (256K chunk)</td>
+              <td>32K (256K 分块)</td>
               <td><strong>0.0599</strong></td>
             </tr>
           </tbody>
@@ -276,25 +299,15 @@ Sci/Tech</textarea>
   </div>
 
   <script type="module">
-    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs";
+    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.mjs";
     import { AutoTokenizer, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
 
     env.allowLocalModels = false;
-    const MODEL_REPO = "agentex-ai/SonicDecision-Nano";
+    const HAS_WEBGPU = typeof navigator !== "undefined" && !!navigator.gpu;
+    const epBadge = document.getElementById("epBadge");
+    epBadge.textContent = HAS_WEBGPU ? "⚡ WebGPU Ready" : "🧩 WASM Fallback";
 
-    const PRESETS = [
-      {
-        name: "📰 AG News (EN)",
-        mode: "choice",
-        prompt: "NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.",
-        labels: "World\nSports\nBusiness\nSci/Tech"
-      },
-      {
-        name: "🏦 Banking Intent",
-        mode: "choice",
-        prompt: "My contactless debit card was declined twice at the supermarket even though my checking balance is sufficient.",
-        labels: "card_payment_not_recognised\ndeclined_card_payment\nlost_or_stolen_card\nexchange_rate\nrequest_refund"
-      },
+    const ZH_PRESETS = [
       {
         name: "🌏 中文智能助手",
         mode: "choice",
@@ -302,26 +315,58 @@ Sci/Tech</textarea>
         labels: "播放音乐 (play_music)\n查询天气 (weather_query)\n设置闹钟 (alarm_set)\n发送邮件 (email_send)\n日程安排 (calendar_set)"
       },
       {
-        name: "💰 Financial Sentiment",
+        name: "📰 中文科技新闻",
         mode: "choice",
-        prompt: "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.",
-        labels: "Positive\nNeutral\nNegative"
+        prompt: "国产开源大模型在端侧推理框架上实现 4-bit 量化突破，单卡吞吐提升至每秒 3500 次查询。",
+        labels: "国际时政 (World)\n体育赛事 (Sports)\n商业财经 (Business)\n前沿科技 (Sci/Tech)"
       },
       {
-        name: "🔍 RAG Guard (Noul)",
+        name: "🏦 中文银行客服",
+        mode: "choice",
+        prompt: "我刚才在超市刷储蓄卡两次都被拒付了，但是卡里余额明明是够的，请问怎么回事？",
+        labels: "刷卡消费未识别\n银行卡支付被拒\n挂失或盗刷卡片\n查询外币汇率\n申请交易退款"
+      },
+      {
+        name: "💰 中文财报情感",
+        mode: "choice",
+        prompt: "公司第三季度云服务营收同比增长 34.2%，毛利率创历史新高，经营性现金流大幅转正。",
+        labels: "利好 / 积极 (Positive)\n中性 / 持平 (Neutral)\n利空 / 消极 (Negative)"
+      },
+      {
+        name: "🔍 中文 RAG 幻觉核验",
         mode: "noul",
-        prompt: "Context: The Eiffel Tower in Paris was completed in 1889.\nClaim: The Eiffel Tower was built in 1925 in London.",
+        prompt: "参考资料：埃菲尔铁塔位于法国巴黎战神广场，于 1889 年为世界博览会建成。\n待核验陈述：埃菲尔铁塔于 1925 年在英国伦敦建成。",
         labels: "True\nFalse"
       },
       {
-        name: "⚠️ System-2 Escalation",
+        name: "⚠️ 中文歧义触发 S2",
         mode: "choice",
-        prompt: "The trophy doesn't fit into the brown suitcase because it is too large. What does 'it' refer to?",
-        labels: "The trophy\nThe brown suitcase"
+        prompt: "奖杯放不进那个棕色的手提箱里，因为它太大了。请问这里的“它”指的是什么？",
+        labels: "奖杯\n棕色的手提箱"
       }
     ];
 
-    // Tabs
+    const EN_PRESETS = [
+      {
+        name: "📰 AG News (EN)",
+        mode: "choice",
+        prompt: "NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.",
+        labels: "World\nSports\nBusiness\nSci/Tech"
+      },
+      {
+        name: "🏦 Banking77 (EN)",
+        mode: "choice",
+        prompt: "My contactless debit card was declined twice at the supermarket even though my checking balance is sufficient.",
+        labels: "card_payment_not_recognised\ndeclined_card_payment\nlost_or_stolen_card\nexchange_rate\nrequest_refund"
+      },
+      {
+        name: "💰 Finance (EN)",
+        mode: "choice",
+        prompt: "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.",
+        labels: "Positive\nNeutral\nNegative"
+      }
+    ];
+
     document.querySelectorAll(".tab-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -331,44 +376,43 @@ Sci/Tech</textarea>
       });
     });
 
-    const presetWrap = document.getElementById("presetBtns");
-    PRESETS.forEach(p => {
-      const b = document.createElement("button");
-      b.className = "ghost";
-      b.textContent = p.name;
-      b.onclick = () => {
-        document.getElementById("modeSel").value = p.mode;
-        document.getElementById("promptIn").value = p.prompt;
-        document.getElementById("labelsIn").value = p.labels;
-        if (state.ready) runInference();
-      };
-      presetWrap.appendChild(b);
-    });
+    function mountPresets(list, containerId) {
+      const wrap = document.getElementById(containerId);
+      list.forEach(p => {
+        const b = document.createElement("button");
+        b.className = "ghost";
+        b.textContent = p.name;
+        b.onclick = () => {
+          document.getElementById("modeSel").value = p.mode;
+          document.getElementById("promptIn").value = p.prompt;
+          document.getElementById("labelsIn").value = p.labels;
+          if (state.ready) runInference();
+        };
+        wrap.appendChild(b);
+      });
+    }
+    mountPresets(ZH_PRESETS, "zhPresets");
+    mountPresets(EN_PRESETS, "enPresets");
 
     const thrSlider = document.getElementById("thrSlider");
     thrSlider.oninput = () => { document.getElementById("thrVal").textContent = Number(thrSlider.value).toFixed(2); };
 
     const state = {
       ready: false,
+      tier: "nano",
+      provider: "wasm",
       tokenizer: null,
       bbSess: null,
       headsSess: null,
       idMap: null,
       manifest: null,
       protos: null,
-      protoNames: ["ag_news", "banking77", "massive", "dair", "ragtruth", "fin"]
+      protoNames: []
     };
 
     function setStatus(msg, ready = false) {
       document.getElementById("statusText").innerHTML = msg;
       document.getElementById("statusDot").classList.toggle("ready", ready);
-    }
-
-    async function fetchBuf(url, token) {
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const r = await fetch(url, { headers });
-      if (!r.ok) throw new Error(`HTTP ${r.status} fetching ${url}`);
-      return new Uint8Array(await r.arrayBuffer());
     }
 
     function l2norm(arr) {
@@ -387,9 +431,24 @@ Sci/Tech</textarea>
       return ex.map(v => v / sum);
     }
 
+    async function createSessionWithWebGPU(source, extraOpts = {}) {
+      if (HAS_WEBGPU) {
+        try {
+          const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["webgpu"] });
+          return { sess: s, ep: "webgpu" };
+        } catch (e) {
+          console.warn("WebGPU fallback to WASM:", e);
+        }
+      }
+      const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["wasm"] });
+      return { sess: s, ep: "wasm" };
+    }
+
     async function encodeOne(text) {
-      const prefixed = (text.startsWith("query:") || text.startsWith("passage:")) ? text : `query: ${text}`;
-      const enc = await state.tokenizer(prefixed, { truncation: true, max_length: 256 });
+      const formatted = state.tier === "ultra"
+        ? `Instruct: Classify the text into the best matching category.\nQuery: ${text}`
+        : ((text.startsWith("query:") || text.startsWith("passage:")) ? text : `query: ${text}`);
+      const enc = await state.tokenizer(formatted, { truncation: true, max_length: 256 });
       const rawIds = enc.input_ids.data;
       const rawMask = enc.attention_mask.data;
       const n = rawIds.length;
@@ -408,42 +467,74 @@ Sci/Tech</textarea>
       return l2norm(out.embedding.data);
     }
 
+    document.getElementById("tierSel").onchange = () => {
+      const t = document.getElementById("tierSel").value;
+      document.getElementById("proNote").style.display = t === "pro" ? "block" : "none";
+      if (t === "pro") {
+        setStatus("<b>SonicDecision-Pro</b> 使用原生 256K Triton RoPE（无浏览器 backbone.onnx），请切回 <b>Nano</b> 或 <b>Ultra</b> 运行浏览器 WebGPU 推理。");
+      }
+    };
+
     document.getElementById("loadBtn").onclick = async () => {
+      const tier = document.getElementById("tierSel").value;
+      if (tier === "pro") {
+        document.getElementById("proNote").style.display = "block";
+        setStatus("<b>SonicDecision-Pro</b> 需通过 Python SDK / 本地部署运行，浏览器实时推理请选择 <b>Nano</b> 或 <b>Ultra</b>。");
+        return;
+      }
       const btn = document.getElementById("loadBtn");
-      const token = document.getElementById("hfToken").value.trim() || null;
       btn.disabled = true;
+      state.ready = false;
+      document.getElementById("runBtn").disabled = true;
       try {
-        setStatus("1/4 Loading bundled metadata (`manifest.json` + `keep_ids.json` + `train_protos.json`)...");
-        const metaResp = await fetch("./web_meta.json");
-        if (!metaResp.ok) throw new Error("Missing bundled web_meta.json");
+        const isUltra = tier === "ultra";
+        const repo = isUltra ? "agentex-ai/SonicDecision-Ultra" : "agentex-ai/SonicDecision-Nano";
+        const baseUrl = `https://huggingface.co/${repo}/resolve/main`;
+        const metaFile = isUltra ? "./web_meta_ultra.json" : "./web_meta.json";
+
+        setStatus(`1/4 加载 ${tier.toUpperCase()} 元数据 (${metaFile})...`);
+        const metaResp = await fetch(metaFile);
+        if (!metaResp.ok) throw new Error(`Missing ${metaFile}`);
         const webMeta = await metaResp.json();
+        state.tier = tier;
         state.manifest = webMeta.manifest;
         state.protos = webMeta.train_protos;
-        if (webMeta.proto_names) state.protoNames = webMeta.proto_names;
-        const keepIds = webMeta.keep_ids;
-        const maxId = Math.max(...keepIds) + 1;
-        state.idMap = new Int32Array(Math.max(maxId, 250037)).fill(3);
-        keepIds.forEach((origId, idx) => { state.idMap[origId] = idx; });
+        state.protoNames = webMeta.proto_names || ["ag_news", "banking77", "massive", "dair", "ragtruth", "fin"];
 
-        setStatus("2/4 Loading tokenizer...");
-        state.tokenizer = await AutoTokenizer.from_pretrained("intfloat/multilingual-e5-small");
+        if (webMeta.keep_ids) {
+          const maxId = Math.max(...webMeta.keep_ids) + 1;
+          state.idMap = new Int32Array(Math.max(maxId, 250037)).fill(3);
+          webMeta.keep_ids.forEach((origId, idx) => { state.idMap[origId] = idx; });
+        } else {
+          state.idMap = null;
+        }
 
-        const baseUrl = `https://huggingface.co/${MODEL_REPO}/resolve/main`;
-        setStatus("3/4 Downloading & initializing `onnx/heads.onnx` (21 MiB)...");
-        const headsBuf = await fetchBuf(`${baseUrl}/onnx/heads.onnx`, token);
-        state.headsSess = await ort.InferenceSession.create(headsBuf, { executionProviders: ["wasm"] });
+        setStatus(`2/4 加载分词器 (${isUltra ? "Harrier-0.6B" : "multilingual-e5-small"})...`);
+        state.tokenizer = await AutoTokenizer.from_pretrained(
+          isUltra ? "microsoft/harrier-oss-v1-0.6b" : "intfloat/multilingual-e5-small"
+        );
 
-        setStatus("4/4 Downloading & initializing `onnx/backbone.onnx` (229 MiB, cached by browser)...");
-        const bbBuf = await fetchBuf(`${baseUrl}/onnx/backbone.onnx`, token);
-        state.bbSess = await ort.InferenceSession.create(bbBuf, { executionProviders: ["wasm"] });
+        setStatus(`3/4 加载 <code>onnx/heads.onnx</code> (${isUltra ? "100 MiB" : "21 MiB"})...`);
+        const hRes = await createSessionWithWebGPU(`${baseUrl}/onnx/heads.onnx`);
+        state.headsSess = hRes.sess;
+
+        setStatus(`4/4 加载 <code>onnx/backbone.onnx</code> (${isUltra ? "2.27 GB · WebGPU 推荐" : "229 MiB"})，浏览器将自动缓存...`);
+        const bbOpts = isUltra
+          ? { externalData: [{ path: "backbone.onnx.data", data: `${baseUrl}/onnx/backbone.onnx.data` }] }
+          : {};
+        const bRes = await createSessionWithWebGPU(`${baseUrl}/onnx/backbone.onnx`, bbOpts);
+        state.bbSess = bRes.sess;
+        state.provider = bRes.ep;
 
         state.ready = true;
         document.getElementById("runBtn").disabled = false;
-        setStatus("✅ <b>SonicDecision-Nano ONNX loaded in browser!</b> Ready for live inference.", true);
+        epBadge.textContent = state.provider === "webgpu" ? "⚡ WebGPU Active" : "🧩 WASM Active";
+        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> 已加载完成（后端：<b>${state.provider.toUpperCase()}</b>）！`, true);
         runInference();
       } catch (err) {
         console.error(err);
-        setStatus(`❌ Load failed: <code>${err.message}</code> (If repo is private, paste an HF read token above.)`);
+        setStatus(`❌ 加载失败：<code>${err.message}</code>（请确认对应模型仓库已设为 Public，或检查浏览器 WebGPU 内存）`);
+      } finally {
         btn.disabled = false;
       }
     };
@@ -457,9 +548,9 @@ Sci/Tech</textarea>
         const prompt = document.getElementById("promptIn").value.trim();
         let labels = [];
         if (mode === "noul") {
-          labels = ["True — Yes / Supported / Grounded", "False — No / Contradicted / Hallucinated"];
+          labels = ["True — 是 / 事实一致 / 无幻觉", "False — 否 / 矛盾 / 存在幻觉"];
         } else if (mode === "score") {
-          labels = ["1 - Very Poor", "2 - Poor", "3 - Neutral", "4 - Good", "5 - Excellent"];
+          labels = ["1 - 极差 / 强烈负面", "2 - 较差 / 偏负面", "3 - 中性 / 一般", "4 - 良好 / 偏正面", "5 - 极佳 / 强烈正面"];
         } else {
           labels = document.getElementById("labelsIn").value.split("\n").map(s => s.trim()).filter(Boolean);
         }
@@ -476,7 +567,7 @@ Sci/Tech</textarea>
         const mu = l2norm(muRaw);
 
         let route = "zeroshot", gateSim = 0;
-        const gateThr = state.manifest?.gate_thr ?? 0.99;
+        const gateThr = state.manifest?.gate_thr ?? (state.tier === "nano" ? 0.99 : 0.90);
         if (state.protos && state.protos.length) {
           let bestIdx = 0, bestS = -1;
           state.protos.forEach((p, idx) => {
@@ -513,8 +604,8 @@ Sci/Tech</textarea>
         const badge = document.getElementById("resultBadge");
         badge.className = "pill " + (needsEsc ? "warn" : "ok");
         badge.textContent = needsEsc
-          ? `⚠️ Escalate to System-2 LLM (p_max ${(conf * 100).toFixed(1)}% < ${(escThr * 100).toFixed(0)}%)`
-          : `✅ System-1 Fast Path — ${labels[bestIdx]}`;
+          ? `⚠️ 触发 System-2 级联告警 (p_max ${(conf * 100).toFixed(1)}% < ${(escThr * 100).toFixed(0)}%)`
+          : `✅ System-1 极速放行 — ${labels[bestIdx]}`;
 
         document.getElementById("bars").innerHTML = order.map(([p, idx]) => `
           <div class="bar-row">
@@ -526,14 +617,15 @@ Sci/Tech</textarea>
         let extraRow = "";
         if (mode === "score") {
           const exp = probs.reduce((acc, p, i) => acc + (i + 1) * p, 0);
-          extraRow = `<tr><td>Expected Ordinal Score</td><td><b>${exp.toFixed(2)} / 5.00</b></td></tr>`;
+          extraRow = `<tr><td>期望评分 (Expected Score)</td><td><b>${exp.toFixed(2)} / 5.00</b></td></tr>`;
         }
         document.getElementById("metricsTbl").innerHTML = `
-          <tr><td>Top Decision</td><td><b>${labels[bestIdx]}</b></td></tr>
-          <tr><td>Calibrated Confidence (<code>p_max</code>)</td><td><b>${(conf * 100).toFixed(2)}%</b></td></tr>
-          <tr><td>Top-1 vs Top-2 Margin</td><td>${(margin * 100).toFixed(2)}%</td></tr>
-          <tr><td>Route / Gate Sim</td><td>${route} (${gateSim.toFixed(4)})</td></tr>
-          <tr><td>Browser WASM Latency</td><td><b>${elapsed.toFixed(1)} ms</b></td></tr>
+          <tr><td>当前模型 / 执行后端</td><td><b>SonicDecision-${state.tier.toUpperCase()}</b> (${state.provider.toUpperCase()})</td></tr>
+          <tr><td>最高决策 (Top Decision)</td><td><b>${labels[bestIdx]}</b></td></tr>
+          <tr><td>校准置信度 (<code>p_max</code>)</td><td><b>${(conf * 100).toFixed(2)}%</b></td></tr>
+          <tr><td>Top-1 / Top-2 边际 (Margin)</td><td>${(margin * 100).toFixed(2)}%</td></tr>
+          <tr><td>路由路径 / 门控相似度</td><td>${route} (${gateSim.toFixed(4)})</td></tr>
+          <tr><td>浏览器端到端耗时</td><td><b>${elapsed.toFixed(1)} ms</b></td></tr>
           ${extraRow}
         `;
       } finally {
