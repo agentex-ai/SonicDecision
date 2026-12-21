@@ -85,7 +85,7 @@ export default defineConfig({
           { text: '快速上手', link: '/zh/guide/quickstart' },
           { text: '三档模型', link: '/zh/guide/models' },
           { text: '评测基准', link: '/zh/guide/benchmarks' },
-          { text: '五语言 SDK', link: '/sdk/overview' },
+          { text: '五语言 SDK', link: '/zh/sdk/overview' },
           {
             text: '在线体验',
             items: [
@@ -107,12 +107,12 @@ export default defineConfig({
           {
             text: '五语言 SDK',
             items: [
-              { text: 'SDK 总览与四大原语', link: '/sdk/overview' },
-              { text: 'Python SDK', link: '/sdk/python' },
-              { text: 'Go SDK', link: '/sdk/go' },
-              { text: 'TypeScript / JS SDK', link: '/sdk/typescript' },
-              { text: 'Rust SDK', link: '/sdk/rust' },
-              { text: 'C++17 单头文件 SDK', link: '/sdk/cpp' },
+              { text: 'SDK 总览与四大原语', link: '/zh/sdk/overview' },
+              { text: 'Python SDK', link: '/zh/sdk/python' },
+              { text: 'Go SDK', link: '/zh/sdk/go' },
+              { text: 'TypeScript / JS SDK', link: '/zh/sdk/typescript' },
+              { text: 'Rust SDK', link: '/zh/sdk/rust' },
+              { text: 'C++17 单头文件 SDK', link: '/zh/sdk/cpp' },
             ],
           },
           {
