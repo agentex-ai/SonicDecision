@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Rust / Go / Node / C++ / Docs
+target/
+node_modules/
+dist/
+build/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+.vercel/
+
+# Model weights & datasets (hosted on HuggingFace & ModelScope)
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.onnx.data
+*.gguf
+*.jsonl
+
+# OS & Secrets
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.token

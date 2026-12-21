@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>⚡ SonicDecision — Browser ONNX System-1 Demo</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2e;
+      --panel-2: #1a2340;
+      --border: #2a3761;
+      --text: #e8eefc;
+      --muted: #93a4cc;
+      --accent: #6366f1;
+      --cyan: #22d3ee;
+      --ok: #10b981;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, #162040 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 56px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+      padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 22px;
+    }
+    h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+      text-decoration: none; font-size: 0.82rem; font-weight: 600;
+    }
+    .badge:hover { border-color: var(--cyan); color: var(--cyan); }
+    .status-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 16px; margin-bottom: 20px;
+    }
+    .status-left { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+    .dot.ready { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .token-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input[type="password"], input[type="text"], textarea, select {
+      background: #0d1426; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 0.9rem;
+    }
+    textarea { width: 100%; resize: vertical; }
+    button {
+      background: linear-gradient(135deg, var(--accent), #4f46e5);
+      color: #fff; border: none; border-radius: 8px; padding: 9px 16px;
+      font-weight: 600; cursor: pointer; font-size: 0.9rem;
+    }
+    button:hover { filter: brightness(1.1); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.ghost {
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-weight: 500;
+    }
+    button.ghost:hover { border-color: var(--cyan); color: var(--cyan); }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+      padding: 9px 16px; border-radius: 10px; cursor: pointer; font-weight: 600;
+    }
+    .tab-btn.active { background: var(--panel-2); border-color: var(--cyan); color: var(--text); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+    }
+    .label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--muted); margin: 10px 0 6px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .bar-row { margin-bottom: 10px; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 0.86rem; margin-bottom: 4px; }
+    .bar-bg { height: 10px; background: #0d1426; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--cyan)); border-radius: 999px; transition: width 0.25s ease; }
+    .pill {
+      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .pill.ok { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+    .pill.warn { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
+    .kv { width: 100%; border-collapse: collapse; font-size: 0.86rem; margin-top: 10px; }
+    .kv td { padding: 6px 4px; border-bottom: 1px solid rgba(42,55,97,0.6); }
+    .kv td:last-child { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .media-card {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    }
+    .media-card img, .media-card video { width: 100%; height: 190px; object-fit: cover; display: block; }
+    .media-card .cap { padding: 10px 12px; font-size: 0.84rem; color: var(--muted); }
+    .media-card .cap strong { color: var(--text); display: block; margin-bottom: 2px; }
+    table.lineup { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    table.lineup th, table.lineup td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    table.lineup th { color: var(--cyan); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>⚡ SonicDecision — Client-Side Browser Demo</h1>
+        <div class="sub">100% In-Browser <code>onnxruntime-web</code> (WASM) · <code>SonicDecision-Nano</code> · Bilingual EN+ZH · Calibrated System-2 Escalation</div>
+      </div>
+      <div class="badges">
+        <a class="badge" href="https://modelscope.cn/studios/agentex/SonicDecision-Demo" target="_blank">🎬 Full Image/Video Gradio (ModelScope)</a>
+        <a class="badge" href="https://huggingface.co/agentex-ai/SonicDecision-Nano" target="_blank">🤗 Nano</a>
+        <a class="badge" href="https://huggingface.co/agentex-ai/SonicDecision-Pro" target="_blank">🤗 Pro</a>
+        <a class="badge" href="https://huggingface.co/agentex-ai/SonicDecision-Ultra" target="_blank">🤗 Ultra</a>
+        <a class="badge" href="https://github.com/agentex-ai/SonicDecision" target="_blank">GitHub SDKs</a>
+      </div>
+    </header>
+
+    <div class="status-bar">
+      <div class="status-left">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Click <b>Load Nano ONNX in Browser</b> to run real client-side inference (~250 MiB cached locally).</span>
+      </div>
+      <div class="token-box">
+        <input id="hfToken" type="password" placeholder="Optional HF Token (only if repo is private)" style="width:270px" />
+        <button id="loadBtn">⚡ Load Nano ONNX in Browser</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="text">📝 Text Decision (EN + ZH)</button>
+      <button class="tab-btn" data-tab="media">🖼️ Image & 🎬 Video Presets</button>
+      <button class="tab-btn" data-tab="lineup">📊 3-Tier Lineup</button>
+    </div>
+
+    <section id="tab-text" class="tab-panel active">
+      <div class="grid">
+        <div class="card">
+          <span class="label">Decision Primitive</span>
+          <select id="modeSel" style="width:100%">
+            <option value="choice">Choice (Custom 2–255 Menu)</option>
+            <option value="noul">Noul (True / False Boolean Guard)</option>
+            <option value="score">Score (1–5 Ordinal Rating)</option>
+          </select>
+
+          <span class="label">Input Prompt / Context (English or 中文)</span>
+          <textarea id="promptIn" rows="3">NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.</textarea>
+
+          <span class="label">Candidate Menu (one per line, used in Choice mode)</span>
+          <textarea id="labelsIn" rows="5">World
+Sports
+Business
+Sci/Tech</textarea>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px; gap:12px;">
+            <label style="font-size:0.84rem; color:var(--muted);">
+              System-2 Escalation Threshold (<code>p_max</code>): <strong id="thrVal">0.60</strong>
+              <input id="thrSlider" type="range" min="0.30" max="0.95" step="0.05" value="0.60" style="vertical-align:middle; margin-left:8px;" />
+            </label>
+            <button id="runBtn" disabled>⚡ Run Decision</button>
+          </div>
+
+          <span class="label" style="margin-top:16px;">One-Click Bilingual Presets</span>
+          <div class="presets" id="presetBtns"></div>
+        </div>
+
+        <div class="card">
+          <div id="resultBadge" class="pill ok">Ready — Load model to run live inference</div>
+          <div id="bars"></div>
+          <table class="kv" id="metricsTbl">
+            <tr><td>Top Decision</td><td>—</td></tr>
+            <tr><td>Calibrated Confidence (<code>p_max</code>)</td><td>—</td></tr>
+            <tr><td>Top-1 vs Top-2 Margin</td><td>—</td></tr>
+            <tr><td>Route / Gate Sim</td><td>—</td></tr>
+            <tr><td>Browser WASM Latency</td><td>—</td></tr>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-media" class="tab-panel">
+      <div class="card" style="margin-bottom:16px;">
+        <strong>🖼️ Image Zero-Shot & 🎬 4-Frame Video Presets (`DINOv2-small` Vision Bridge)</strong>
+        <p style="color:var(--muted); margin:6px 0 12px; font-size:0.9rem;">
+          Below are the bundled photorealistic image &amp; H.264 video presets verified on <code>SonicDecision-Nano</code> (`CIFAR-100 86.70%`, `4-Frame Video 97.0%`).
+          Launch the full interactive Gradio app with live image/video upload on our free ModelScope Studio:
+        </p>
+        <a class="badge" style="border-color:var(--cyan); color:var(--cyan);" href="https://modelscope.cn/studios/agentex/SonicDecision-Demo" target="_blank">🚀 Open Interactive Image & Video Demo on ModelScope Studio</a>
+      </div>
+      <div class="media-grid">
+        <div class="media-card">
+          <img src="./examples/images/cat.jpg" alt="Orange cat" />
+          <div class="cap"><strong>cat.jpg</strong>Zero-shot EN/ZH animal vs object classification (`DINOv2-small` bridge)</div>
+        </div>
+        <div class="media-card">
+          <img src="./examples/images/sports_car.jpg" alt="Red sports car" />
+          <div class="cap"><strong>sports_car.jpg</strong>Automotive scene classification (`98.5 ms` CPU)</div>
+        </div>
+        <div class="media-card">
+          <img src="./examples/images/ramen.jpg" alt="Japanese ramen" />
+          <div class="cap"><strong>ramen.jpg</strong>Fine-grained culinary &amp; dish classification</div>
+        </div>
+        <div class="media-card">
+          <img src="./examples/images/mountain.jpg" alt="Alpine mountain" />
+          <div class="cap"><strong>mountain.jpg</strong>Natural landscape &amp; scene routing</div>
+        </div>
+        <div class="media-card">
+          <video src="./examples/videos/alpine_lake_drone.mp4" controls muted loop playsinline></video>
+          <div class="cap"><strong>alpine_lake_drone.mp4</strong>4-Frame uniform temporal pooling (`656 ms` CPU)</div>
+        </div>
+        <div class="media-card">
+          <video src="./examples/videos/orange_cat_window.mp4" controls muted loop playsinline></video>
+          <div class="cap"><strong>orange_cat_window.mp4</strong>4-Frame bilingual EN/ZH video classification</div>
+        </div>
+        <div class="media-card">
+          <video src="./examples/videos/ramen_closeup.mp4" controls muted loop playsinline></video>
+          <div class="cap"><strong>ramen_closeup.mp4</strong>4-Frame culinary action / close-up clip</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-lineup" class="tab-panel">
+      <div class="card">
+        <table class="lineup">
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th>Footprint</th>
+              <th>Full Jev (24,245)</th>
+              <th>Unseen OOD (600)</th>
+              <th>Image (CIFAR-100)</th>
+              <th>Video (4-Frame)</th>
+              <th>Context</th>
+              <th>ECE-15</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><a href="https://huggingface.co/agentex-ai/SonicDecision-Nano" target="_blank" style="color:var(--cyan);">SonicDecision-Nano</a></td>
+              <td>63.5 MiB (+23.1 vis)</td>
+              <td>82.11%</td>
+              <td>70.33%</td>
+              <td>86.70%</td>
+              <td>97.0%</td>
+              <td>512 (64K chunk)</td>
+              <td>0.0712</td>
+            </tr>
+            <tr>
+              <td><a href="https://huggingface.co/agentex-ai/SonicDecision-Pro" target="_blank" style="color:var(--cyan);">SonicDecision-Pro ★</a></td>
+              <td>200.2 MiB (native MM)</td>
+              <td>83.75%</td>
+              <td>74.33%</td>
+              <td>71.5%</td>
+              <td>91.0%</td>
+              <td><strong>256K native</strong></td>
+              <td>0.0616</td>
+            </tr>
+            <tr>
+              <td><a href="https://huggingface.co/agentex-ai/SonicDecision-Ultra" target="_blank" style="color:var(--cyan);">SonicDecision-Ultra 🔥</a></td>
+              <td>327.3 MiB (+23.8 vis)</td>
+              <td><strong>85.95%</strong></td>
+              <td><strong>87.67%</strong></td>
+              <td><strong>86.71%</strong></td>
+              <td><strong>99.0%</strong></td>
+              <td>32K (256K chunk)</td>
+              <td><strong>0.0599</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs";
+    import { AutoTokenizer, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
+
+    env.allowLocalModels = false;
+    const MODEL_REPO = "agentex-ai/SonicDecision-Nano";
+
+    const PRESETS = [
+      {
+        name: "📰 AG News (EN)",
+        mode: "choice",
+        prompt: "NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.",
+        labels: "World\nSports\nBusiness\nSci/Tech"
+      },
+      {
+        name: "🏦 Banking Intent",
+        mode: "choice",
+        prompt: "My contactless debit card was declined twice at the supermarket even though my checking balance is sufficient.",
+        labels: "card_payment_not_recognised\ndeclined_card_payment\nlost_or_stolen_card\nexchange_rate\nrequest_refund"
+      },
+      {
+        name: "🌏 中文智能助手",
+        mode: "choice",
+        prompt: "帮我定一个明天早上七点半的闹钟，并提醒我带雨伞。",
+        labels: "播放音乐 (play_music)\n查询天气 (weather_query)\n设置闹钟 (alarm_set)\n发送邮件 (email_send)\n日程安排 (calendar_set)"
+      },
+      {
+        name: "💰 Financial Sentiment",
+        mode: "choice",
+        prompt: "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.",
+        labels: "Positive\nNeutral\nNegative"
+      },
+      {
+        name: "🔍 RAG Guard (Noul)",
+        mode: "noul",
+        prompt: "Context: The Eiffel Tower in Paris was completed in 1889.\nClaim: The Eiffel Tower was built in 1925 in London.",
+        labels: "True\nFalse"
+      },
+      {
+        name: "⚠️ System-2 Escalation",
+        mode: "choice",
+        prompt: "The trophy doesn't fit into the brown suitcase because it is too large. What does 'it' refer to?",
+        labels: "The trophy\nThe brown suitcase"
+      }
+    ];
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    const presetWrap = document.getElementById("presetBtns");
+    PRESETS.forEach(p => {
+      const b = document.createElement("button");
+      b.className = "ghost";
+      b.textContent = p.name;
+      b.onclick = () => {
+        document.getElementById("modeSel").value = p.mode;
+        document.getElementById("promptIn").value = p.prompt;
+        document.getElementById("labelsIn").value = p.labels;
+        if (state.ready) runInference();
+      };
+      presetWrap.appendChild(b);
+    });
+
+    const thrSlider = document.getElementById("thrSlider");
+    thrSlider.oninput = () => { document.getElementById("thrVal").textContent = Number(thrSlider.value).toFixed(2); };
+
+    const state = {
+      ready: false,
+      tokenizer: null,
+      bbSess: null,
+      headsSess: null,
+      idMap: null,
+      manifest: null,
+      protos: null,
+      protoNames: ["ag_news", "banking77", "massive", "dair", "ragtruth", "fin"]
+    };
+
+    function setStatus(msg, ready = false) {
+      document.getElementById("statusText").innerHTML = msg;
+      document.getElementById("statusDot").classList.toggle("ready", ready);
+    }
+
+    async function fetchBuf(url, token) {
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const r = await fetch(url, { headers });
+      if (!r.ok) throw new Error(`HTTP ${r.status} fetching ${url}`);
+      return new Uint8Array(await r.arrayBuffer());
+    }
+
+    function l2norm(arr) {
+      let s = 0;
+      for (let i = 0; i < arr.length; i++) s += arr[i] * arr[i];
+      const inv = 1 / Math.max(Math.sqrt(s), 1e-8);
+      const out = new Float32Array(arr.length);
+      for (let i = 0; i < arr.length; i++) out[i] = arr[i] * inv;
+      return out;
+    }
+
+    function softmax(logits) {
+      const m = Math.max(...logits);
+      const ex = logits.map(v => Math.exp(v - m));
+      const sum = ex.reduce((a, b) => a + b, 0);
+      return ex.map(v => v / sum);
+    }
+
+    async function encodeOne(text) {
+      const prefixed = (text.startsWith("query:") || text.startsWith("passage:")) ? text : `query: ${text}`;
+      const enc = await state.tokenizer(prefixed, { truncation: true, max_length: 256 });
+      const rawIds = enc.input_ids.data;
+      const rawMask = enc.attention_mask.data;
+      const n = rawIds.length;
+      const mapped = new BigInt64Array(n);
+      const mask = new BigInt64Array(n);
+      for (let i = 0; i < n; i++) {
+        const id = Number(rawIds[i]);
+        mapped[i] = BigInt(state.idMap ? (state.idMap[Math.min(id, state.idMap.length - 1)] ?? 3) : id);
+        mask[i] = BigInt(Number(rawMask[i]));
+      }
+      const feeds = {
+        input_ids: new ort.Tensor("int64", mapped, [1, n]),
+        attention_mask: new ort.Tensor("int64", mask, [1, n])
+      };
+      const out = await state.bbSess.run(feeds);
+      return l2norm(out.embedding.data);
+    }
+
+    document.getElementById("loadBtn").onclick = async () => {
+      const btn = document.getElementById("loadBtn");
+      const token = document.getElementById("hfToken").value.trim() || null;
+      btn.disabled = true;
+      try {
+        setStatus("1/4 Loading bundled metadata (`manifest.json` + `keep_ids.json` + `train_protos.json`)...");
+        const metaResp = await fetch("./web_meta.json");
+        if (!metaResp.ok) throw new Error("Missing bundled web_meta.json");
+        const webMeta = await metaResp.json();
+        state.manifest = webMeta.manifest;
+        state.protos = webMeta.train_protos;
+        if (webMeta.proto_names) state.protoNames = webMeta.proto_names;
+        const keepIds = webMeta.keep_ids;
+        const maxId = Math.max(...keepIds) + 1;
+        state.idMap = new Int32Array(Math.max(maxId, 250037)).fill(3);
+        keepIds.forEach((origId, idx) => { state.idMap[origId] = idx; });
+
+        setStatus("2/4 Loading tokenizer...");
+        state.tokenizer = await AutoTokenizer.from_pretrained("intfloat/multilingual-e5-small");
+
+        const baseUrl = `https://huggingface.co/${MODEL_REPO}/resolve/main`;
+        setStatus("3/4 Downloading & initializing `onnx/heads.onnx` (21 MiB)...");
+        const headsBuf = await fetchBuf(`${baseUrl}/onnx/heads.onnx`, token);
+        state.headsSess = await ort.InferenceSession.create(headsBuf, { executionProviders: ["wasm"] });
+
+        setStatus("4/4 Downloading & initializing `onnx/backbone.onnx` (229 MiB, cached by browser)...");
+        const bbBuf = await fetchBuf(`${baseUrl}/onnx/backbone.onnx`, token);
+        state.bbSess = await ort.InferenceSession.create(bbBuf, { executionProviders: ["wasm"] });
+
+        state.ready = true;
+        document.getElementById("runBtn").disabled = false;
+        setStatus("✅ <b>SonicDecision-Nano ONNX loaded in browser!</b> Ready for live inference.", true);
+        runInference();
+      } catch (err) {
+        console.error(err);
+        setStatus(`❌ Load failed: <code>${err.message}</code> (If repo is private, paste an HF read token above.)`);
+        btn.disabled = false;
+      }
+    };
+
+    async function runInference() {
+      if (!state.ready) return;
+      const runBtn = document.getElementById("runBtn");
+      runBtn.disabled = true;
+      try {
+        const mode = document.getElementById("modeSel").value;
+        const prompt = document.getElementById("promptIn").value.trim();
+        let labels = [];
+        if (mode === "noul") {
+          labels = ["True — Yes / Supported / Grounded", "False — No / Contradicted / Hallucinated"];
+        } else if (mode === "score") {
+          labels = ["1 - Very Poor", "2 - Poor", "3 - Neutral", "4 - Good", "5 - Excellent"];
+        } else {
+          labels = document.getElementById("labelsIn").value.split("\n").map(s => s.trim()).filter(Boolean);
+        }
+        if (!prompt || labels.length < 2) return;
+
+        const t0 = performance.now();
+        const z = await encodeOne(prompt);
+        const labelEmbs = [];
+        for (const lb of labels) labelEmbs.push(await encodeOne(lb));
+
+        const dim = z.length;
+        const muRaw = new Float32Array(dim);
+        for (const e of labelEmbs) for (let i = 0; i < dim; i++) muRaw[i] += e[i] / labelEmbs.length;
+        const mu = l2norm(muRaw);
+
+        let route = "zeroshot", gateSim = 0;
+        const gateThr = state.manifest?.gate_thr ?? 0.99;
+        if (state.protos && state.protos.length) {
+          let bestIdx = 0, bestS = -1;
+          state.protos.forEach((p, idx) => {
+            let s = 0;
+            for (let i = 0; i < dim; i++) s += mu[i] * p[i];
+            if (s > bestS) { bestS = s; bestIdx = idx; }
+          });
+          gateSim = bestS;
+          if (gateSim >= gateThr) route = `expert:${state.protoNames[bestIdx] || bestIdx}`;
+        }
+
+        const hOut = await state.headsSess.run({
+          z: new ort.Tensor("float32", z, [1, dim]),
+          menu_proto: new ort.Tensor("float32", mu, [1, dim])
+        });
+        const q = l2norm(hOut.z_out.data);
+
+        const tau = state.manifest?.effective_tau ?? 0.05465;
+        const logits = labelEmbs.map(e => {
+          let dot = 0;
+          for (let i = 0; i < dim; i++) dot += q[i] * e[i];
+          return dot / tau;
+        });
+        const probs = softmax(logits);
+        const elapsed = performance.now() - t0;
+
+        const order = probs.map((p, i) => [p, i]).sort((a, b) => b[0] - a[0]);
+        const bestIdx = order[0][1];
+        const conf = order[0][0];
+        const margin = conf - (order[1]?.[0] ?? 0);
+        const escThr = Number(thrSlider.value);
+        const needsEsc = conf < escThr;
+
+        const badge = document.getElementById("resultBadge");
+        badge.className = "pill " + (needsEsc ? "warn" : "ok");
+        badge.textContent = needsEsc
+          ? `⚠️ Escalate to System-2 LLM (p_max ${(conf * 100).toFixed(1)}% < ${(escThr * 100).toFixed(0)}%)`
+          : `✅ System-1 Fast Path — ${labels[bestIdx]}`;
+
+        document.getElementById("bars").innerHTML = order.map(([p, idx]) => `
+          <div class="bar-row">
+            <div class="bar-head"><span>${labels[idx]}</span><span>${(p * 100).toFixed(1)}%</span></div>
+            <div class="bar-bg"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%"></div></div>
+          </div>
+        `).join("");
+
+        let extraRow = "";
+        if (mode === "score") {
+          const exp = probs.reduce((acc, p, i) => acc + (i + 1) * p, 0);
+          extraRow = `<tr><td>Expected Ordinal Score</td><td><b>${exp.toFixed(2)} / 5.00</b></td></tr>`;
+        }
+        document.getElementById("metricsTbl").innerHTML = `
+          <tr><td>Top Decision</td><td><b>${labels[bestIdx]}</b></td></tr>
+          <tr><td>Calibrated Confidence (<code>p_max</code>)</td><td><b>${(conf * 100).toFixed(2)}%</b></td></tr>
+          <tr><td>Top-1 vs Top-2 Margin</td><td>${(margin * 100).toFixed(2)}%</td></tr>
+          <tr><td>Route / Gate Sim</td><td>${route} (${gateSim.toFixed(4)})</td></tr>
+          <tr><td>Browser WASM Latency</td><td><b>${elapsed.toFixed(1)} ms</b></td></tr>
+          ${extraRow}
+        `;
+      } finally {
+        runBtn.disabled = false;
+      }
+    }
+
+    document.getElementById("runBtn").onclick = runInference;
+  </script>
+</body>
+</html>
