@@ -159,9 +159,8 @@
       </div>
       <div class="controls">
         <select id="epSel" title="Execution Backend">
-          <option value="auto" selected>⚡ Auto (Ultra→WebGPU / Nano·Pro→WASM)</option>
-          <option value="webgpu">⚡ WebGPU (GPU)</option>
-          <option value="wasm">🧩 WASM SIMD (CPU)</option>
+          <option value="wasm" selected>🧩 WASM SIMD (100% Accurate Default)</option>
+          <option value="webgpu">⚡ WebGPU (Experimental)</option>
         </select>
         <select id="tierSel"></select>
         <button id="loadBtn" class="primary">⚡ Load Model</button>
@@ -225,7 +224,7 @@
   </div>
 
   <script type="module">
-    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.mjs";
+    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.webgpu.min.mjs";
     import { AutoTokenizer, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
 
     env.allowLocalModels = false;
@@ -422,7 +421,8 @@
       idMap: null,
       manifest: null,
       protos: null,
-      protoNames: []
+      protoNames: [],
+      labelCache: new Map()
     };
 
     function renderEmptyMetrics() {
@@ -614,8 +614,7 @@
     }
 
     async function createSessionForTier(source, tier, extraOpts = {}) {
-      const pref = epSel.value;
-      const wantGpu = HAS_WEBGPU && (pref === "webgpu" || (pref === "auto" && tier === "ultra"));
+      const wantGpu = HAS_WEBGPU && epSel.value === "webgpu";
       if (wantGpu) {
         try {
           const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["webgpu"] });
@@ -725,6 +724,7 @@
         }
         state.bbSess = bRes.sess;
         state.provider = bRes.ep;
+        state.labelCache.clear();
 
         state.ready = true;
         document.getElementById("runBtn").disabled = false;
@@ -755,7 +755,16 @@
         const t0 = performance.now();
         const z = await encodeOne(prompt, true);
         const labelEmbs = [];
-        for (const lb of labels) labelEmbs.push(await encodeOne(lb, false));
+        for (const lb of labels) {
+          const ck = `${state.tier}:${lb}`;
+          if (state.labelCache.has(ck)) {
+            labelEmbs.push(state.labelCache.get(ck));
+          } else {
+            const emb = await encodeOne(lb, false);
+            state.labelCache.set(ck, emb);
+            labelEmbs.push(emb);
+          }
+        }
 
         const dim = z.length;
         const muRaw = new Float32Array(dim);
