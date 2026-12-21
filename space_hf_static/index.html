@@ -51,15 +51,7 @@
     .status-bar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
       background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-      padding: 12px 16px; margin-bottom: 14px;
-    }
-    .prog-wrap {
-      display: none; height: 6px; background: #0d1426; border-radius: 999px;
-      overflow: hidden; margin-bottom: 16px; border: 1px solid var(--border);
-    }
-    .prog-fill {
-      height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--cyan));
-      transition: width 0.15s ease;
+      padding: 12px 16px; margin-bottom: 20px;
     }
     .status-left { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; flex: 1; min-width: 240px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
@@ -136,7 +128,7 @@
     <header>
       <div>
         <h1 id="titleEl">⚡ SonicDecision — Browser WebGPU Demo</h1>
-        <div class="sub" id="subEl">100% Client-Side <code>onnxruntime-web</code> (<b>WebGPU</b> first / WASM fallback) · Multilingual System-1 Decision Router</div>
+        <div class="sub" id="subEl">100% Client-Side <code>onnxruntime-web</code> (<b>WebGPU</b> first / WASM fallback) · Bilingual System-1 Decision Router</div>
       </div>
       <div class="badges">
         <div class="lang-switch" aria-label="Language switch">
@@ -163,7 +155,6 @@
         <button id="loadBtn" class="primary">⚡ Load Model</button>
       </div>
     </div>
-    <div id="progWrap" class="prog-wrap"><div id="progFill" class="prog-fill"></div></div>
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="text" id="tabBtnText"></button>
@@ -230,7 +221,7 @@
     const I18N = {
       en: {
         title: "⚡ SonicDecision — Browser WebGPU Demo",
-        sub: "100% Client-Side <code>onnxruntime-web</code> (<b>WebGPU</b> first / WASM fallback) · Multilingual System-1 Decision Router",
+        sub: "100% Client-Side <code>onnxruntime-web</code> (<b>WebGPU</b> first / WASM fallback) · Bilingual System-1 Decision Router",
         studioBadge: "🎬 Image/Video Studio",
         idleStatus: "Select a tier and click <b>Load Model</b> to run live inference locally in your browser (WebGPU).",
         loadBtn: "⚡ Load Model",
@@ -245,9 +236,9 @@
         lblPresets: "One-Click English Presets",
         readyBadge: "Ready — Click Load Model above to run live browser inference",
         tiers: [
-          ["nano", "SonicDecision-Nano (57.8 MiB Q8 ONNX · Fastest)"],
-          ["pro", "SonicDecision-Pro (597.5 MiB Q8 ONNX · 256K RoPE)"],
-          ["ultra", "SonicDecision-Ultra (373.5 MiB Q4 ONNX · Best Acc)"]
+          ["nano", "SonicDecision-Nano (250 MiB ONNX · Fast Default)"],
+          ["ultra", "SonicDecision-Ultra (2.3 GB ONNX · WebGPU Best Acc)"],
+          ["pro", "SonicDecision-Pro (256K RoPE · Python / Local)"]
         ],
         modes: [
           ["choice", "Choice — Custom 2–255 Candidate Classification"],
@@ -315,7 +306,7 @@
       },
       zh: {
         title: "⚡ SonicDecision — 浏览器 WebGPU 实时体验",
-        sub: "100% 浏览器本地 <code>onnxruntime-web</code>（<b>WebGPU</b> 优先 / WASM 自动回退）· 多语言 System-1 决策路由",
+        sub: "100% 浏览器本地 <code>onnxruntime-web</code>（<b>WebGPU</b> 优先 / WASM 自动回退）· 中英双语 System-1 决策路由",
         studioBadge: "🎬 图像/视频创空间",
         idleStatus: "选择模型档位并点击 <b>加载模型</b>，即可在本地浏览器（WebGPU）实时运行推理。",
         loadBtn: "⚡ 加载模型",
@@ -330,9 +321,9 @@
         lblPresets: "一键中文案例",
         readyBadge: "就绪 — 点击上方「加载模型」开始浏览器实时推理",
         tiers: [
-          ["nano", "SonicDecision-Nano（57.8 MiB Q8 量化 · 极速推荐）"],
-          ["pro", "SonicDecision-Pro（597.5 MiB Q8 量化 · 256K RoPE）"],
-          ["ultra", "SonicDecision-Ultra（373.5 MiB Q4 量化 · 最高精度）"]
+          ["nano", "SonicDecision-Nano（250 MiB ONNX · 极速推荐）"],
+          ["ultra", "SonicDecision-Ultra（2.3 GB ONNX · WebGPU 高精度）"],
+          ["pro", "SonicDecision-Pro（256K RoPE · Python / 本地运行）"]
         ],
         modes: [
           ["choice", "Choice — 自定义 2–255 候选分类路由"],
@@ -549,63 +540,6 @@
       return ex.map(v => v / sum);
     }
 
-    async function fetchWithCacheAndProgress(url, label) {
-      const progWrap = document.getElementById("progWrap");
-      const progFill = document.getElementById("progFill");
-      progWrap.style.display = "block";
-      progFill.style.width = "0%";
-      try {
-        if ("caches" in window) {
-          const cache = await caches.open("sonicdecision-onnx-v1");
-          const hit = await cache.match(url);
-          if (hit) {
-            setStatus(`⚡ Loaded <code>${label}</code> from browser cache!`);
-            progFill.style.width = "100%";
-            return new Uint8Array(await hit.arrayBuffer());
-          }
-        }
-        const resp = await fetch(url);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${label}`);
-        const total = Number(resp.headers.get("content-length") || 0);
-        const reader = resp.body ? resp.body.getReader() : null;
-        let bytes;
-        if (reader) {
-          const chunks = [];
-          let received = 0;
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            chunks.push(value);
-            received += value.length;
-            if (total > 0) {
-              const pct = Math.min(100, Math.round((received / total) * 100));
-              progFill.style.width = pct + "%";
-              setStatus(`Downloading <code>${label}</code>: ${(received / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MiB (${pct}%)`);
-            } else {
-              setStatus(`Downloading <code>${label}</code>: ${(received / 1048576).toFixed(1)} MiB...`);
-            }
-          }
-          bytes = new Uint8Array(received);
-          let offset = 0;
-          for (const c of chunks) { bytes.set(c, offset); offset += c.length; }
-        } else {
-          bytes = new Uint8Array(await resp.arrayBuffer());
-          progFill.style.width = "100%";
-        }
-        if ("caches" in window) {
-          try {
-            const cache = await caches.open("sonicdecision-onnx-v1");
-            await cache.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } }));
-          } catch (ce) {
-            console.warn("Cache API skipped (quota):", ce);
-          }
-        }
-        return bytes;
-      } finally {
-        setTimeout(() => { progWrap.style.display = "none"; }, 600);
-      }
-    }
-
     async function createSessionWithWebGPU(source, extraOpts = {}) {
       if (HAS_WEBGPU) {
         try {
@@ -642,27 +576,27 @@
     }
 
     document.getElementById("tierSel").onchange = () => {
-      document.getElementById("proNote").style.display = "none";
+      const t = document.getElementById("tierSel").value;
+      document.getElementById("proNote").style.display = t === "pro" ? "block" : "none";
+      if (t === "pro") setStatus(I18N[curLang].proStatus, false);
     };
 
     document.getElementById("loadBtn").onclick = async () => {
       const tier = document.getElementById("tierSel").value;
+      if (tier === "pro") {
+        document.getElementById("proNote").style.display = "block";
+        setStatus(I18N[curLang].proStatus, false);
+        return;
+      }
       const btn = document.getElementById("loadBtn");
       btn.disabled = true;
       state.ready = false;
       document.getElementById("runBtn").disabled = true;
-      document.getElementById("proNote").style.display = "none";
       try {
-        // Release previous ONNX sessions to free WebGPU / WASM memory before loading a new tier
-        if (state.bbSess) { try { await state.bbSess.release(); } catch {} state.bbSess = null; }
-        if (state.headsSess) { try { await state.headsSess.release(); } catch {} state.headsSess = null; }
         const isUltra = tier === "ultra";
-        const isPro = tier === "pro";
-        const repo = isUltra
-          ? "agentex-ai/SonicDecision-Ultra"
-          : (isPro ? "agentex-ai/SonicDecision-Pro" : "agentex-ai/SonicDecision-Nano");
+        const repo = isUltra ? "agentex-ai/SonicDecision-Ultra" : "agentex-ai/SonicDecision-Nano";
         const baseUrl = `https://huggingface.co/${repo}/resolve/main`;
-        const metaFile = isUltra ? "./web_meta_ultra.json" : (isPro ? "./web_meta_pro.json" : "./web_meta.json");
+        const metaFile = isUltra ? "./web_meta_ultra.json" : "./web_meta.json";
 
         setStatus(`1/4 Loading ${tier.toUpperCase()} metadata...`);
         const metaResp = await fetch(metaFile);
@@ -682,40 +616,29 @@
         }
 
         setStatus(`2/4 Loading tokenizer...`);
-        const tokRepo = isUltra
-          ? "microsoft/harrier-oss-v1-0.6b"
-          : (isPro ? "agentex-ai/SonicDecision-Pro" : "intfloat/multilingual-e5-small");
-        state.tokenizer = await AutoTokenizer.from_pretrained(tokRepo);
+        state.tokenizer = await AutoTokenizer.from_pretrained(
+          isUltra ? "microsoft/harrier-oss-v1-0.6b" : "intfloat/multilingual-e5-small"
+        );
 
         setStatus(`3/4 Loading <code>onnx/heads.onnx</code>...`);
-        const headsBuf = await fetchWithCacheAndProgress(`${baseUrl}/onnx/heads.onnx`, `${tier}/onnx/heads.onnx`);
-        const hRes = await createSessionWithWebGPU(headsBuf);
+        const hRes = await createSessionWithWebGPU(`${baseUrl}/onnx/heads.onnx`);
         state.headsSess = hRes.sess;
 
-        const bbFile = isUltra ? "onnx/backbone_q4.onnx" : "onnx/backbone_q8.onnx";
-        const bbUrl = `${baseUrl}/${bbFile}`;
-        let bRes;
-        if (!isUltra && !isPro) {
-          // Nano (57.8 MiB): safe for JS Cache API + live progress bar
-          const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
-          setStatus(`4/4 Initializing <code>${bbFile}</code> on WebGPU/WASM...`);
-          bRes = await createSessionWithWebGPU(bbBuf);
-        } else {
-          // Pro (597.5 MiB) / Ultra (373.5 MiB): pass URL directly to avoid duplicating large buffers in 32-bit WASM heap
-          setStatus(`4/4 Streaming <code>${bbFile}</code> directly into WebGPU (prevents WASM memory duplication)...`);
-          bRes = await createSessionWithWebGPU(bbUrl);
-        }
+        setStatus(`4/4 Loading <code>onnx/backbone.onnx</code> (${isUltra ? "2.27 GB · WebGPU" : "229 MiB"})...`);
+        const bbOpts = isUltra
+          ? { externalData: [{ path: "backbone.onnx.data", data: `${baseUrl}/onnx/backbone.onnx.data` }] }
+          : {};
+        const bRes = await createSessionWithWebGPU(`${baseUrl}/onnx/backbone.onnx`, bbOpts);
         state.bbSess = bRes.sess;
         state.provider = bRes.ep;
 
         state.ready = true;
         document.getElementById("runBtn").disabled = false;
         epBadge.textContent = state.provider === "webgpu" ? "⚡ WebGPU Active" : "🧩 WASM Active";
-        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
+        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
         runInference();
       } catch (err) {
         console.error(err);
-        if (tier === "pro") document.getElementById("proNote").style.display = "block";
         setStatus(`❌ Load error: <code>${err.message}</code>`);
       } finally {
         btn.disabled = false;
@@ -759,23 +682,11 @@
           if (gateSim >= gateThr) route = `expert:${state.protoNames[bestIdx] || bestIdx}`;
         }
 
-        let q;
-        if (state.tier === "pro") {
-          const hOut = await state.headsSess.run({
-            sx: new ort.Tensor("float32", z, [1, dim]),
-            mu_c: new ort.Tensor("float32", mu, [1, dim])
-          });
-          q = l2norm(hOut.q.data);
-          gateSim = Number(hOut.gate_sim.data[0]);
-          const rIdx = Number(hOut.route_idx.data[0]);
-          if (gateSim >= gateThr) route = `expert:${state.protoNames[rIdx] || rIdx}`;
-        } else {
-          const hOut = await state.headsSess.run({
-            z: new ort.Tensor("float32", z, [1, dim]),
-            menu_proto: new ort.Tensor("float32", mu, [1, dim])
-          });
-          q = l2norm(hOut.z_out.data);
-        }
+        const hOut = await state.headsSess.run({
+          z: new ort.Tensor("float32", z, [1, dim]),
+          menu_proto: new ort.Tensor("float32", mu, [1, dim])
+        });
+        const q = l2norm(hOut.z_out.data);
 
         const tau = state.manifest?.effective_tau ?? 0.05465;
         const logits = labelEmbs.map(e => {
@@ -812,12 +723,9 @@
           const exp = probs.reduce((acc, p, i) => acc + (i + 1) * p, 0);
           extraRow = `<tr><td>${m[6]}</td><td><b>${exp.toFixed(2)} / 5.00</b></td></tr>`;
         }
-        const decisionDisplay = needsEsc
-          ? (curLang === "zh" ? `⚠️ 交由 System-2（System-1 弃权）` : `⚠️ Deferred to System-2 (Abstained)`)
-          : `<b>${labels[bestIdx]}</b>`;
         document.getElementById("metricsTbl").innerHTML = `
           <tr><td>${m[0]}</td><td><b>SonicDecision-${state.tier.toUpperCase()}</b> (${state.provider.toUpperCase()})</td></tr>
-          <tr><td>${m[1]}</td><td>${decisionDisplay}</td></tr>
+          <tr><td>${m[1]}</td><td><b>${labels[bestIdx]}</b></td></tr>
           <tr><td>${m[2]}</td><td><b>${(conf * 100).toFixed(2)}%</b></td></tr>
           <tr><td>${m[3]}</td><td>${(margin * 100).toFixed(2)}%</td></tr>
           <tr><td>${m[4]}</td><td>${route} (${gateSim.toFixed(4)})</td></tr>
