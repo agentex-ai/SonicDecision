@@ -13,6 +13,7 @@ dist/
 build/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+docs/.vitepress/.temp/
 .vercel/
 
 # Model weights & datasets (hosted on HuggingFace & ModelScope)
