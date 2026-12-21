@@ -25,6 +25,7 @@
 
 ## Highlights
 
+- **Pure JEPA Architecture (Zero Autoregressive Decoding)**: Encodes candidate decision menus **once offline** onto a unit hypersphere ($Z_C$) and predicts the target latent in a single encoder–predictor forward pass — eliminating multi-second token generation, JSON schema drift, and per-request schema cross-encoding (**up to 512× faster** CPU routing than causal-LM decision heads, constant-time scaling from 2 to 255 options).
 - **Self-hosted & zero API cost**: Runs locally from **63.5 MiB** (`Nano`, EN+ZH, **82.11%** Hyb) and **200.2 MiB** (`Pro`, multilingual + native multimodal + **256K RoPE**, **83.75%**) to **327.3 MiB** (`Ultra`, `Q4_g64` Harrier-0.6B + **32K RoPE**, **85.95%** Hyb / **87.67%** OOD / **80.04%** zero-shot `FPB`), vs. closed cloud APIs (`$0.042/1M` tokens).
 - **Blazing latency & throughput (A100-80GB, cached $Z_C$)**:
   - `Nano`: **`9.35 ms` P50 / `9.79 ms` P95** (`bs=1`), **`3,567.4 QPS`** (`0.28 ms/q`, `bs=32`)

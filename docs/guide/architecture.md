@@ -1,6 +1,14 @@
 # Architecture & Calibration
 
-SonicDecision replaces slow, expensive generative LLM calls for routine classification, routing, guardrails, and scoring with a **calibrated System-1 / System-2 cascade**.
+SonicDecision is built on a **Pure JEPA (Joint-Embedding Predictive Architecture)** paired with a **calibrated System-1 / System-2 cascade**.
+
+## Why Pure JEPA?
+
+Unlike autoregressive SLMs or causal-LM decision heads (which re-encode the entire candidate schema on every request over a 150K–250K vocabulary and suffer multi-second decoding or JSON format drift), **SonicDecision** operates purely in a shared unit-hypersphere latent space:
+
+- **Encode menus once offline**: Candidate options $C = \{c_1, \dots, c_K\}$ (`2–255` choices) are embedded once into cached unit vectors $Z_C$.
+- **Single-pass latent prediction**: Each incoming request (text, image, or 4-frame video) runs **one** encoder–predictor forward pass ($z_x \to q$) and scores all $K$ candidates via a single dot product $q^\top Z_C / \tau_{\text{eff}}$.
+- **Zero autoregressive decoding & up to 512× speedup**: No token-by-token generation, zero schema hallucination, and near-constant latency whether routing across 2 or 255 options (**`9.35 ms` P50** / **`3,567.4 QPS`** on `Nano`).
 
 ## End-to-End Decision Pipeline
 

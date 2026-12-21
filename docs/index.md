@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "SonicDecision"
   text: "Ultra-Compact Multilingual System-1 Decision Models"
-  tagline: "63.5 – 327.3 MiB · Up to 85.95% on 24,245 Benchmarks · 87.67% Unseen OOD · 9.35 ms P50 · 3,567 QPS · 5-Language SDKs"
+  tagline: "Pure JEPA Latent Decision Routing (Zero Autoregressive Decoding) · 63.5 – 327.3 MiB · Up to 85.95% on 24,245 Benchmarks · 87.67% OOD · 3,567 QPS"
   image:
     src: /logo.png
     alt: SonicDecision Logo
@@ -23,6 +23,9 @@ hero:
       link: https://github.com/agentex-ai/SonicDecision
 
 features:
+  - icon: 🧠
+    title: Pure JEPA Architecture (Zero Decoding)
+    details: Candidate menus are encoded once offline onto a unit hypersphere; requests route in a single latent predictor pass—eliminating autoregressive token latency and JSON drift (up to 512× faster than causal-LM decision heads).
   - icon: ⚡
     title: 3-Tier Lineup (63.5 – 327.3 MiB)
     details: Choose Nano (63.5 MiB, 9.35 ms P50, 3,567 QPS), Pro (200.2 MiB, native 256K RoPE & multimodal), or Ultra (327.3 MiB Q4_g64, 85.95% acc & 87.67% OOD).
