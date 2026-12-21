@@ -3,7 +3,7 @@ layout: home
 
 hero:
   name: "SonicDecision"
-  text: "Ultra-Compact Bilingual System-1 Decision Models"
+  text: "Ultra-Compact Multilingual System-1 Decision Models"
   tagline: "63.5 – 327.3 MiB · Up to 85.95% on 24,245 Benchmarks · 87.67% Unseen OOD · 9.35 ms P50 · 3,567 QPS · 5-Language SDKs"
   image:
     src: /logo.png

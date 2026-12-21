@@ -1,6 +1,6 @@
 ---
 name: sonicdecision
-description: Integrate, configure, and debug SonicDecision self-hosted bilingual (EN+ZH) System-1 decision-routing models (Nano / Pro / Ultra) across Python, Go, TypeScript, Rust, and C++ using the unified sonicdecision-pack/v1 format (safetensors, FP16, ONNX, GGUF). Use whenever building text classification, intent routing, RAG hallucination guardrails (noul), ordinal scoring (score), shared-context parallel batching, calibrated System-2 LLM escalation, or zero-shot image/video classification with SonicDecision.
+description: Integrate, configure, and debug SonicDecision self-hosted multilingual System-1 decision-routing models (Nano EN+ZH / Pro & Ultra multilingual) across Python, Go, TypeScript, Rust, and C++ using the unified sonicdecision-pack/v1 format (safetensors, FP16, ONNX, GGUF). Use whenever building text classification, intent routing, RAG hallucination guardrails (noul), ordinal scoring (score), shared-context parallel batching, calibrated System-2 LLM escalation, or zero-shot image/video classification with SonicDecision.
 ---
 
 # SonicDecision Integration Skill

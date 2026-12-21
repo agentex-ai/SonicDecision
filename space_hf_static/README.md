@@ -5,7 +5,7 @@ colorFrom: indigo
 colorTo: blue
 sdk: static
 pinned: false
-short_description: Bilingual Text, Image & Video Routing (ONNX Web)
+short_description: Multilingual Text, Image & Video Routing (ONNX Web)
 ---
 
 # ⚡ SonicDecision — Free Static Web Demo (`onnxruntime-web`)

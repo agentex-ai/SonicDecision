@@ -4,7 +4,7 @@
 
 # SonicDecision
 
-**超轻量、概率已校准、可本地私有化部署的中英双语决策路由模型（63.5 – 327.3 MiB）**  
+**超轻量、概率已校准、可本地私有化部署的多语言决策路由模型（63.5 – 327.3 MiB）**  
 *3 档 System-1 矩阵（`SonicDecision-Nano` / `SonicDecision-Pro` / `SonicDecision-Ultra`）+ 内置校准 System-2 级联 — 五语言 SDK*
 
 [English](README.md) | [中文](README_zh.md) | [在线文档](https://sonicdecision-docs.vercel.app) | [在线体验 (ModelScope 创空间)](https://modelscope.cn/studios/agentex/SonicDecision-Demo) | [浏览器体验 (HF Static)](https://huggingface.co/spaces/agentex-ai/SonicDecision-Demo)
@@ -142,7 +142,7 @@ npx skills add agentex-ai/SonicDecision
 
 ```bibtex
 @misc{zhang2026sonicdecision,
-  title        = {SonicDecision: Ultra-Compact Calibrated Bilingual Latent Decision Routing with System-1/2 Escalation},
+  title        = {SonicDecision: Ultra-Compact Calibrated Multilingual Latent Decision Routing with System-1/2 Escalation},
   author       = {Wei Zhang},
   year         = {2026},
   howpublished = {\url{https://github.com/agentex-ai/SonicDecision}},

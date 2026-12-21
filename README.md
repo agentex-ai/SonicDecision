@@ -4,7 +4,7 @@
 
 # SonicDecision
 
-**Ultra-compact, calibrated, self-hosted bilingual decision-routing models (63.5 – 327.3 MiB)**  
+**Ultra-compact, calibrated, self-hosted multilingual decision-routing models (63.5 – 327.3 MiB)**  
 *3-Tier System-1 Lineup (`SonicDecision-Nano` / `SonicDecision-Pro` / `SonicDecision-Ultra`) + Calibrated System-2 Escalation — 5-Language SDK*
 
 [English](README.md) | [中文](README_zh.md) | [Docs](https://sonicdecision-docs.vercel.app) | [Live Demo (ModelScope)](https://modelscope.cn/studios/agentex/SonicDecision-Demo) | [Browser Demo (HF Static)](https://huggingface.co/spaces/agentex-ai/SonicDecision-Demo)
@@ -176,7 +176,7 @@ If you use **SonicDecision** models, SDKs, or benchmarks in your research or pro
 
 ```bibtex
 @misc{zhang2026sonicdecision,
-  title        = {SonicDecision: Ultra-Compact Calibrated Bilingual Latent Decision Routing with System-1/2 Escalation},
+  title        = {SonicDecision: Ultra-Compact Calibrated Multilingual Latent Decision Routing with System-1/2 Escalation},
   author       = {Wei Zhang},
   year         = {2026},
   howpublished = {\url{https://github.com/agentex-ai/SonicDecision}},

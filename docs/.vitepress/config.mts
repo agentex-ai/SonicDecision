@@ -2,7 +2,7 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'SonicDecision',
-  description: 'Ultra-compact, calibrated, self-hosted bilingual decision-routing models (63.5 – 327.3 MiB)',
+  description: 'Ultra-compact, calibrated, self-hosted multilingual decision-routing models (63.5 – 327.3 MiB)',
   head: [
     ['link', { rel: 'icon', type: 'image/png', href: '/favicon.png' }],
     ['meta', { name: 'theme-color', content: '#6366f1' }],
