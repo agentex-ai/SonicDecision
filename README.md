@@ -158,6 +158,22 @@ r_batch = client.batch(context, [
 
 ---
 
+## Citation
+
+If you use **SonicDecision** models, SDKs, or benchmarks in your research or production systems, please cite:
+
+```bibtex
+@misc{zhang2026sonicdecision,
+  title        = {SonicDecision: Ultra-Compact Calibrated Bilingual Latent Decision Routing with System-1/2 Escalation},
+  author       = {Wei Zhang},
+  year         = {2026},
+  howpublished = {\url{https://github.com/agentex-ai/SonicDecision}},
+  note         = {Models available on HuggingFace (\url{https://huggingface.co/agentex-ai}) and ModelScope (\url{https://modelscope.cn/organization/agentex})}
+}
+```
+
+---
+
 ## License
 
 Apache 2.0.

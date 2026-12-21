@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use SonicDecision models, SDKs, or benchmarks in your work, please cite it as below."
+title: "SonicDecision: Ultra-Compact Calibrated Bilingual Latent Decision Routing with System-1/2 Escalation"
+type: software
+authors:
+  - family-names: "Zhang"
+    given-names: "Wei"
+    affiliation: "agentex-ai"
+year: 2026
+license: Apache-2.0
+repository-code: "https://github.com/agentex-ai/SonicDecision"
+url: "https://sonicdecision-docs.vercel.app"
+keywords:
+  - decision-routing
+  - system-1
+  - jepa
+  - proto-moe
+  - calibration
+  - edge-ai
+  - multilingual
+  - multimodal

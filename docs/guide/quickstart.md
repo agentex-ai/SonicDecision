@@ -71,3 +71,15 @@ print(res.choice, res.confidence, res.margin, res.needs_escalation)
 - Compare tiers and inspect the `sonicdecision-pack/v1` file layout in [3-Tier Model Lineup](/guide/models).
 - Explore verified accuracy, latency, and calibration numbers in [Benchmarks & Latency](/guide/benchmarks).
 - Integrate into your stack with our [5-Language SDKs](/sdk/overview).
+
+## Citation
+
+```bibtex
+@misc{zhang2026sonicdecision,
+  title        = {SonicDecision: Ultra-Compact Calibrated Bilingual Latent Decision Routing with System-1/2 Escalation},
+  author       = {Wei Zhang},
+  year         = {2026},
+  howpublished = {\url{https://github.com/agentex-ai/SonicDecision}},
+  note         = {Models available on HuggingFace (\url{https://huggingface.co/agentex-ai}) and ModelScope (\url{https://modelscope.cn/organization/agentex})}
+}
+```

@@ -124,6 +124,22 @@
 
 ---
 
+## 引用
+
+如果你的研究或生产系统使用了 **SonicDecision** 模型、SDK 或评测基准，欢迎按以下格式引用：
+
+```bibtex
+@misc{zhang2026sonicdecision,
+  title        = {SonicDecision: Ultra-Compact Calibrated Bilingual Latent Decision Routing with System-1/2 Escalation},
+  author       = {Wei Zhang},
+  year         = {2026},
+  howpublished = {\url{https://github.com/agentex-ai/SonicDecision}},
+  note         = {Models available on HuggingFace (\url{https://huggingface.co/agentex-ai}) and ModelScope (\url{https://modelscope.cn/organization/agentex})}
+}
+```
+
+---
+
 ## 许可证
 
 Apache 2.0.
