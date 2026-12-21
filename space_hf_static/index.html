@@ -51,7 +51,15 @@
     .status-bar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
       background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-      padding: 12px 16px; margin-bottom: 20px;
+      padding: 12px 16px; margin-bottom: 14px;
+    }
+    .prog-wrap {
+      display: none; height: 6px; background: #0d1426; border-radius: 999px;
+      overflow: hidden; margin-bottom: 16px; border: 1px solid var(--border);
+    }
+    .prog-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--cyan));
+      transition: width 0.15s ease;
     }
     .status-left { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; flex: 1; min-width: 240px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
@@ -155,6 +163,7 @@
         <button id="loadBtn" class="primary">⚡ Load Model</button>
       </div>
     </div>
+    <div id="progWrap" class="prog-wrap"><div id="progFill" class="prog-fill"></div></div>
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="text" id="tabBtnText"></button>
@@ -236,9 +245,9 @@
         lblPresets: "One-Click English Presets",
         readyBadge: "Ready — Click Load Model above to run live browser inference",
         tiers: [
-          ["nano", "SonicDecision-Nano (~65 MiB Q8 ONNX · Fastest)"],
-          ["pro", "SonicDecision-Pro (~95 MiB Q8 ONNX · 256K RoPE)"],
-          ["ultra", "SonicDecision-Ultra (~350 MiB Q4 ONNX · Best Acc)"]
+          ["nano", "SonicDecision-Nano (57.8 MiB Q8 ONNX · Fastest)"],
+          ["pro", "SonicDecision-Pro (597.5 MiB Q8 ONNX · 256K RoPE)"],
+          ["ultra", "SonicDecision-Ultra (818.1 MiB Q4 ONNX · Best Acc)"]
         ],
         modes: [
           ["choice", "Choice — Custom 2–255 Candidate Classification"],
@@ -321,9 +330,9 @@
         lblPresets: "一键中文案例",
         readyBadge: "就绪 — 点击上方「加载模型」开始浏览器实时推理",
         tiers: [
-          ["nano", "SonicDecision-Nano（~65 MiB Q8 量化 · 极速推荐）"],
-          ["pro", "SonicDecision-Pro（~95 MiB Q8 量化 · 256K RoPE）"],
-          ["ultra", "SonicDecision-Ultra（~350 MiB Q4 量化 · 最高精度）"]
+          ["nano", "SonicDecision-Nano（57.8 MiB Q8 量化 · 极速推荐）"],
+          ["pro", "SonicDecision-Pro（597.5 MiB Q8 量化 · 256K RoPE）"],
+          ["ultra", "SonicDecision-Ultra（818.1 MiB Q4 量化 · 最高精度）"]
         ],
         modes: [
           ["choice", "Choice — 自定义 2–255 候选分类路由"],
@@ -540,6 +549,63 @@
       return ex.map(v => v / sum);
     }
 
+    async function fetchWithCacheAndProgress(url, label) {
+      const progWrap = document.getElementById("progWrap");
+      const progFill = document.getElementById("progFill");
+      progWrap.style.display = "block";
+      progFill.style.width = "0%";
+      try {
+        if ("caches" in window) {
+          const cache = await caches.open("sonicdecision-onnx-v1");
+          const hit = await cache.match(url);
+          if (hit) {
+            setStatus(`⚡ Loaded <code>${label}</code> from browser cache!`);
+            progFill.style.width = "100%";
+            return new Uint8Array(await hit.arrayBuffer());
+          }
+        }
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${label}`);
+        const total = Number(resp.headers.get("content-length") || 0);
+        const reader = resp.body ? resp.body.getReader() : null;
+        let bytes;
+        if (reader) {
+          const chunks = [];
+          let received = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            if (total > 0) {
+              const pct = Math.min(100, Math.round((received / total) * 100));
+              progFill.style.width = pct + "%";
+              setStatus(`Downloading <code>${label}</code>: ${(received / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MiB (${pct}%)`);
+            } else {
+              setStatus(`Downloading <code>${label}</code>: ${(received / 1048576).toFixed(1)} MiB...`);
+            }
+          }
+          bytes = new Uint8Array(received);
+          let offset = 0;
+          for (const c of chunks) { bytes.set(c, offset); offset += c.length; }
+        } else {
+          bytes = new Uint8Array(await resp.arrayBuffer());
+          progFill.style.width = "100%";
+        }
+        if ("caches" in window) {
+          try {
+            const cache = await caches.open("sonicdecision-onnx-v1");
+            await cache.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } }));
+          } catch (ce) {
+            console.warn("Cache API skipped (quota):", ce);
+          }
+        }
+        return bytes;
+      } finally {
+        setTimeout(() => { progWrap.style.display = "none"; }, 600);
+      }
+    }
+
     async function createSessionWithWebGPU(source, extraOpts = {}) {
       if (HAS_WEBGPU) {
         try {
@@ -619,12 +685,14 @@
         state.tokenizer = await AutoTokenizer.from_pretrained(tokRepo);
 
         setStatus(`3/4 Loading <code>onnx/heads.onnx</code>...`);
-        const hRes = await createSessionWithWebGPU(`${baseUrl}/onnx/heads.onnx`);
+        const headsBuf = await fetchWithCacheAndProgress(`${baseUrl}/onnx/heads.onnx`, `${tier}/onnx/heads.onnx`);
+        const hRes = await createSessionWithWebGPU(headsBuf);
         state.headsSess = hRes.sess;
 
         const bbFile = isUltra ? "onnx/backbone_q4.onnx" : "onnx/backbone_q8.onnx";
-        setStatus(`4/4 Loading compact quantized <code>${bbFile}</code>...`);
-        const bRes = await createSessionWithWebGPU(`${baseUrl}/${bbFile}`);
+        const bbBuf = await fetchWithCacheAndProgress(`${baseUrl}/${bbFile}`, `${tier}/${bbFile}`);
+        setStatus(`4/4 Initializing <code>${bbFile}</code> on WebGPU/WASM...`);
+        const bRes = await createSessionWithWebGPU(bbBuf);
         state.bbSess = bRes.sess;
         state.provider = bRes.ep;
 
