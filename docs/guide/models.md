@@ -6,9 +6,9 @@ Every SonicDecision tier is published as its own standalone repository on both *
 
 | Tier | Footprint | Backbone | Native Context | Full Jev (`24,245`) | Unseen OOD (`600`) | Image (`CIFAR-100`) | Video (`4-Frame`) | Repositories |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **SonicDecision-Nano** | **`63.5 MiB`** (`+23.1` vis) | Vocab-pruned `multilingual-e5-small` (`100k` EN+ZH, `Q8_0`) | `512` (`64K` chunked) | `82.11%` | `70.33%` | `86.70%` | `97.0%` | [HF](https://huggingface.co/agentex-ai/SonicDecision-Nano) · [MS](https://modelscope.cn/models/agentex/SonicDecision-Nano) |
+| **SonicDecision-Nano** | **`63.5 MiB`** (`+23.1` vis) | Vocab-pruned `multilingual-e5-small` (`100k` EN+ZH, `Q8_0`) | `512` (`64K` chunked) | `82.11%` | `70.33%` | `96.5%` C10 / `87.5%` C100 | `97.0%` | [HF](https://huggingface.co/agentex-ai/SonicDecision-Nano) · [MS](https://modelscope.cn/models/agentex/SonicDecision-Nano) |
 | **SonicDecision-Pro** ★ | **`200.2 MiB`** (native MM) | Frozen `WorldSeek-Embedding-Mini` + `ProtoMoE` | **`262,144` (256K)** | `83.75%` | `74.33%` | `71.5%` | `91.0%` | [HF](https://huggingface.co/agentex-ai/SonicDecision-Pro) · [MS](https://modelscope.cn/models/agentex/SonicDecision-Pro) |
-| **SonicDecision-Ultra** 🔥 | **`327.3 MiB`** (`+23.8` vis) | `harrier-oss-v1-0.6b` (`Q4_g64`) + Champion `ProtoMoE` | **`32,768` (32K)** (`256K` chunked) | **`85.95%`** | **`87.67%`** | **`86.71%`** | **`99.0%`** | [HF](https://huggingface.co/agentex-ai/SonicDecision-Ultra) · [MS](https://modelscope.cn/models/agentex/SonicDecision-Ultra) |
+| **SonicDecision-Ultra** 🔥 | **`327.3 MiB`** (`+23.7` vis) | `harrier-oss-v1-0.6b` (`Q4_g64`) + Champion `ProtoMoE` | **`32,768` (32K)** (`256K` chunked) | **`85.95%`** | **`87.67%`** | **`96.6%` C10 / `88.2%` C100** | **`99.0%`** | [HF](https://huggingface.co/agentex-ai/SonicDecision-Ultra) · [MS](https://modelscope.cn/models/agentex/SonicDecision-Ultra) |
 
 ## Which Tier Should I Choose?
 

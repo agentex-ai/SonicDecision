@@ -57,4 +57,4 @@ On hard commonsense/reasoning benchmarks where tiny System-1 encoders should not
 ## 4. Multimodal Vision Bridge (`DINOv2-small`)
 
 - **`Pro`** includes a native lightweight vision tower (`1.98 MiB` `vision_bridge.safetensors`) delivering **91.0% CIFAR-10 / 71.5% CIFAR-100 / 91.0% 4-frame video**.
-- **`Nano`** and **`Ultra`** support an optional **`+23 MiB` frozen `DINOv2-small` (`Q8_0`) + 2-layer projection head** (`vision_bridge.safetensors`), mapping single images or 4 uniformly sampled video frames directly into the bilingual text space (**86.7% full 10k CIFAR-100**, **97.0%–99.0% 4-frame video**).
+- **`Nano`** and **`Ultra`** support an optional **`+23 MiB` frozen `DINOv2-small` (`Q8_0`) + 2-layer open-vocabulary projection head** (`vision_bridge.safetensors`, aligned across 123k multi-source images: CIFAR-100, CIFAR-10, Tiny-ImageNet, Food-101, and Flickr8k), mapping single images or 4 uniformly sampled video frames directly into the bilingual text space (**96.5%–96.6% CIFAR-10**, **87.5%–88.2% CIFAR-100**, **97.0%–99.0% 4-frame video**).

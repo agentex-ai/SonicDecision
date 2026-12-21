@@ -34,7 +34,7 @@
   - `Nano`: `T_opt=1.093` (`tau=0.05465`, `NLL 0.7405→0.7382`, `ECE-15 0.0712`)
   - `Pro`: `T_opt=1.265` (`tau=0.06325`, `NLL 0.715→0.6937`, `ECE-15 0.0671→0.0616`, `sel50=89.96%`)
   - `Ultra`: `T_opt=1.171` (`tau=0.05855`, `NLL 0.6084→0.6011`, **`ECE-15 0.0743→0.0599`**, `sel50=87.09%`)
-- **Full-lineup multilingual & multimodal**: `Nano` (`+23.1 MiB` opt. frozen `DINOv2-small` `Q8_0`: **87.5% CIFAR-100 [86.7% full 10k] / 97.0% 4-frame video**), `Pro` (native **91.0% CIFAR-10 / 71.5% CIFAR-100 / 91.0% video**), and `Ultra` (`+23.8 MiB` opt. frozen `DINOv2-small` `Q8_0`: **87.8% CIFAR-100 [86.7% full 10k] / 99.0% 4-frame video** + **87.67%** OOD).
+- **Full-lineup multilingual & multimodal**: `Nano` (`+23.1 MiB` opt. frozen `DINOv2-small` `Q8_0` 123k open-vocab bridge: **96.5% CIFAR-10 / 87.5% CIFAR-100 / 97.0% 4-frame video**), `Pro` (native **91.0% CIFAR-10 / 71.5% CIFAR-100 / 91.0% video**), and `Ultra` (`+23.7 MiB` opt. frozen `DINOv2-small` `Q8_0` 123k open-vocab bridge: **96.6% CIFAR-10 / 88.2% CIFAR-100 / 99.0% 4-frame video** + **87.67%** OOD).
 - **Unified `sonicdecision-pack/v1` release (zero `.pt` files)**: every tier repo ships merged `backbone.safetensors`, `heads.safetensors`, optional `vision_bridge.safetensors`, `fp16/`, verified `onnx/heads.onnx` (+ `onnx/backbone.onnx` on Nano & Ultra), and `gguf/backbone-q8_0.gguf` (Ultra).
 
 ---
@@ -92,9 +92,9 @@ All final release artifacts are hosted cleanly (zero historical ablations or dat
 
 | Directory | Tier | Architecture | Footprint | Context (Native / Chunked) | P50 / P95 (`bs=1`) | QPS (`bs=32`) | 24,245 +Sym / Hyb | Unseen OOD (600) |
 | --- | --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`ultra/`** | **`Ultra`** 🔥 | `Harrier-OSS-v1-0.6B` **`Q4_g64`** + `Q8_0` `ProtoMoE` *(opt. `+23.8 MiB` `DINOv2-small` → `87.8%` CIFAR-100 / `99%` video)* | **~327.3 MiB**<br>*(351.1 w/ Vis)* | **32K** / 256K+ | 40.83 / 43.53 ms | **785.9** (`1.27 ms/q`) | **85.71%** *(85.95% Hyb)* | **87.67%** *(86.17% raw)* |
+| **`ultra/`** | **`Ultra`** 🔥 | `Harrier-OSS-v1-0.6B` **`Q4_g64`** + `Q8_0` `ProtoMoE` *(opt. `+23.7 MiB` `DINOv2-small` → `96.6%` CIFAR-10 / `88.2%` CIFAR-100 / `99%` video)* | **~327.3 MiB**<br>*(351.0 w/ Vis)* | **32K** / 256K+ | 40.83 / 43.53 ms | **785.9** (`1.27 ms/q`) | **85.71%** *(85.95% Hyb)* | **87.67%** *(86.17% raw)* |
 | **`pro/`** | **`Pro`** ★ | `WorldSeek-Embedding-Mini` + 6 `Q8_0` `ProtoMoE` (ML + Native MM) | **200.17 MiB** | **256K** RoPE | 11.48 / 11.79 ms*<br>*(eager 61.5/63.2)* | **527.9** (`1.89 ms/q`) | **83.75%** | **74.33%** |
-| **`nano/`** | **`Nano`** | Pruned `multilingual-e5-small` `Q8_0` + 6 `ProtoMoE` (**EN+ZH**; *opt. `+23.1 MiB` `DINOv2-small` → `87.5%` CIFAR-100 / `97%` video*) | **63.53 MiB**<br>*(86.7 w/ Vis)* | 512 / **8K–64K** | **9.35 / 9.79 ms** | **3,567.4** (`0.28 ms/q`) | **81.89%** *(82.11% Hyb)* | **70.33%** |
+| **`nano/`** | **`Nano`** | Pruned `multilingual-e5-small` `Q8_0` + 6 `ProtoMoE` (**EN+ZH**; *opt. `+23.1 MiB` `DINOv2-small` → `96.5%` CIFAR-10 / `87.5%` CIFAR-100 / `97%` video*) | **63.53 MiB**<br>*(86.6 w/ Vis)* | 512 / **8K–64K** | **9.35 / 9.79 ms** | **3,567.4** (`0.28 ms/q`) | **81.89%** *(82.11% Hyb)* | **70.33%** |
 
 ### Long-Context Strategy & Universal Calibrated Confidence
 
