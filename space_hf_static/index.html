@@ -622,23 +622,27 @@
     async function encodeOne(text, isQuery = true) {
       let formatted = text;
       if (state.tier === "ultra") {
-        // Harrier-0.6B (Qwen3 last-token pooling) REQUIRES trailing <|endoftext|> EOS token!
-        formatted = (isQuery
+        formatted = isQuery
           ? `Instruct: Classify the text into the best matching category.\nQuery: ${text}`
-          : text) + "<|endoftext|>";
+          : text;
       } else if (state.tier === "nano") {
         formatted = (text.startsWith("query:") || text.startsWith("passage:")) ? text : `query: ${text}`;
       }
-      const enc = await state.tokenizer(formatted, { truncation: true, max_length: 256 });
+      const enc = await state.tokenizer(formatted, { truncation: true, max_length: 255 });
       const rawIds = enc.input_ids.data;
       const rawMask = enc.attention_mask.data;
-      const n = rawIds.length;
+      const needEos = state.tier === "ultra" && (rawIds.length === 0 || Number(rawIds[rawIds.length - 1]) !== 151643);
+      const n = rawIds.length + (needEos ? 1 : 0);
       const mapped = new BigInt64Array(n);
       const mask = new BigInt64Array(n);
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < rawIds.length; i++) {
         const id = Number(rawIds[i]);
         mapped[i] = BigInt(state.idMap ? (state.idMap[Math.min(id, state.idMap.length - 1)] ?? 3) : id);
         mask[i] = BigInt(Number(rawMask[i]));
+      }
+      if (needEos) {
+        mapped[n - 1] = 151643n; // Harrier-0.6B <|endoftext|> EOS token for last-token pooling
+        mask[n - 1] = 1n;
       }
       const out = await state.bbSess.run({
         input_ids: new ort.Tensor("int64", mapped, [1, n]),
