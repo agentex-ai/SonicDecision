@@ -1,7 +1,8 @@
-"""SonicDecision-Nano Interactive Gradio Space (Text + Image + Video + Batch).
+"""SonicDecision Interactive Gradio Studio (Multilingual Text + Image + Video + Batch).
 
-Runs 100% live on HuggingFace Free CPU Spaces using `agentex-ai/SonicDecision-Nano`
-(`sonicdecision-pack/v1`: `onnx/backbone.onnx` + `onnx/heads.onnx` + `vision_bridge.safetensors`).
+Designed for ModelScope Studio (free 2vCPU/8GB) with background lazy-loading so
+Gradio binds port 7860 within seconds, bilingual EN/ZH UI & separated presets,
+3-tier selector (Nano / Pro / Ultra), and open-vocabulary DINOv2-small Image/Video bridge.
 """
 
 from __future__ import annotations
@@ -11,31 +12,48 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from typing import Dict, List, Optional, Sequence, Tuple
 
-for _mod, _pkg in [("onnxruntime", "onnxruntime>=1.19.0"), ("safetensors", "safetensors>=0.4.5"), ("imageio", "imageio[ffmpeg]>=2.34.0")]:
-    if importlib.util.find_spec(_mod) is None:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", _pkg])
-
 import gradio as gr
-import imageio.v3 as iio
 import numpy as np
-import onnxruntime as ort
-import torch
-import torch.nn as nn
 from PIL import Image
-from safetensors import safe_open
-from safetensors.torch import load_file as load_safetensors_torch
-from transformers import AutoTokenizer, Dinov2Config, Dinov2Model
 
-MS_REPO = os.environ.get("SONICDECISION_MS_REPO", "agentex/SonicDecision-Nano")
-HF_REPO = os.environ.get("SONICDECISION_HF_REPO", "agentex-ai/SonicDecision-Nano")
+MS_ORG = os.environ.get("SONICDECISION_MS_ORG", "agentex")
+HF_ORG = os.environ.get("SONICDECISION_HF_ORG", "agentex-ai")
 MS_TOKEN = os.environ.get("MODELSCOPE_API_TOKEN") or os.environ.get("MS_TOKEN") or None
 HF_TOKEN = os.environ.get("HF_TOKEN") or None
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
+
+_DEPS_LOCK = threading.Lock()
+_DEPS_READY = False
+_ENGINES_LOCK = threading.Lock()
+_ENGINES: Dict[str, "SonicDecisionEngine"] = {}
+_ENGINE_ERRORS: Dict[str, str] = {}
+
+
+def _ensure_deps() -> None:
+    global _DEPS_READY
+    if _DEPS_READY:
+        return
+    with _DEPS_LOCK:
+        if _DEPS_READY:
+            return
+        for mod, pkg in [
+            ("onnxruntime", "onnxruntime>=1.19.0"),
+            ("safetensors", "safetensors>=0.4.5"),
+            ("imageio", "imageio[ffmpeg]>=2.34.0"),
+        ]:
+            if importlib.util.find_spec(mod) is None:
+                subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", pkg])
+        try:
+            from transformers import AutoTokenizer, Dinov2Config, Dinov2Model  # noqa: F401
+        except ImportError:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "huggingface-hub>=1.3.0,<2.0"])
+        _DEPS_READY = True
 
 
 def l2_norm(x: np.ndarray, axis: int = -1, eps: float = 1e-8) -> np.ndarray:
@@ -48,22 +66,14 @@ def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     return e / np.sum(e, axis=axis, keepdims=True)
 
 
-def dequant_state_dict(raw: Dict[str, torch.Tensor], prefix: str) -> Dict[str, torch.Tensor]:
-    """Dequantize Q8_0 (`<k>.weight.q` int8 + `<k>.weight.s` fp16) tensors under `prefix`."""
-    out: Dict[str, torch.Tensor] = {}
+def dequant_state_dict(raw: dict, prefix: str) -> dict:
+    out = {}
     q_bases = set()
     for k in raw:
-        if not k.startswith(prefix):
-            continue
-        sub = k[len(prefix) :]
-        if sub.endswith(".q"):
-            q_bases.add(sub[:-2])
-
+        if k.startswith(prefix) and k[len(prefix) :].endswith(".q"):
+            q_bases.add(k[len(prefix) : -2])
     for base in q_bases:
-        q = raw[prefix + base + ".q"].float()
-        s = raw[prefix + base + ".s"].float()
-        out[base] = q * s
-
+        out[base] = raw[prefix + base + ".q"].float() * raw[prefix + base + ".s"].float()
     for k, v in raw.items():
         if not k.startswith(prefix):
             continue
@@ -74,11 +84,16 @@ def dequant_state_dict(raw: Dict[str, torch.Tensor], prefix: str) -> Dict[str, t
     return out
 
 
-class VisionBridge(nn.Module):
-    """Frozen DINOv2-small + 2-layer projection head mapping images into Nano's 384-d space."""
+class VisionBridge:
+    """Frozen DINOv2-small + 2-layer open-vocabulary projection head."""
 
     def __init__(self, vision_st_path: str) -> None:
-        super().__init__()
+        import torch
+        import torch.nn as nn
+        from safetensors.torch import load_file as load_safetensors_torch
+        from transformers import Dinov2Config, Dinov2Model
+
+        self.torch = torch
         raw = load_safetensors_torch(vision_st_path, device="cpu")
         dino_cfg = Dinov2Config(
             image_size=518,
@@ -94,16 +109,13 @@ class VisionBridge(nn.Module):
         dino_sd = dequant_state_dict(raw, "dino.")
         target_keys = set(self.dino.state_dict().keys())
         if any("attention.attention.query" in k for k in target_keys):
-            remapped = {}
-            for k, v in dino_sd.items():
-                nk = (
-                    k.replace(".attention.q_proj.", ".attention.attention.query.")
-                    .replace(".attention.k_proj.", ".attention.attention.key.")
-                    .replace(".attention.v_proj.", ".attention.attention.value.")
-                    .replace(".attention.o_proj.", ".attention.output.dense.")
-                )
-                remapped[nk] = v
-            dino_sd = remapped
+            dino_sd = {
+                k.replace(".attention.q_proj.", ".attention.attention.query.")
+                .replace(".attention.k_proj.", ".attention.attention.key.")
+                .replace(".attention.v_proj.", ".attention.attention.value.")
+                .replace(".attention.o_proj.", ".attention.output.dense."): v
+                for k, v in dino_sd.items()
+            }
         self.dino.load_state_dict(dino_sd, strict=True)
 
         self.proj = nn.Module()
@@ -115,32 +127,36 @@ class VisionBridge(nn.Module):
             nn.LayerNorm(1024),
             nn.Linear(1024, 384),
         )
-        proj_sd = dequant_state_dict(raw, "proj.")
-        self.proj.load_state_dict(proj_sd, strict=True)
-        self.eval()
+        self.proj.load_state_dict(dequant_state_dict(raw, "proj."), strict=True)
+        self.dino.eval()
+        self.proj.eval()
 
-    @torch.inference_mode()
     def encode_images(self, images: Sequence[Image.Image]) -> np.ndarray:
-        tensors = []
-        for img in images:
-            im = img.convert("RGB").resize((224, 224), Image.BICUBIC)
-            arr = np.asarray(im, dtype=np.float32) / 255.0
-            arr = np.transpose(arr, (2, 0, 1))
-            arr = (arr - IMAGENET_MEAN) / IMAGENET_STD
-            tensors.append(arr)
-        pixel_values = torch.from_numpy(np.stack(tensors, axis=0))
-        out = self.dino(pixel_values=pixel_values).last_hidden_state  # [B, 1+P, 384]
-        cls_tok = out[:, 0, :]
-        patch_mean = out[:, 1:, :].mean(dim=1)
-        feat = torch.cat([cls_tok, patch_mean], dim=-1)  # [B, 768]
-        emb = self.proj.net(feat).numpy().astype(np.float32)
-        return l2_norm(emb, axis=-1)
+        torch = self.torch
+        with torch.inference_mode():
+            tensors = []
+            for img in images:
+                im = img.convert("RGB").resize((224, 224), Image.BICUBIC)
+                arr = (np.transpose(np.asarray(im, dtype=np.float32) / 255.0, (2, 0, 1)) - IMAGENET_MEAN) / IMAGENET_STD
+                tensors.append(arr)
+            pixel_values = torch.from_numpy(np.stack(tensors, axis=0))
+            out = self.dino(pixel_values=pixel_values).last_hidden_state
+            feat = torch.cat([out[:, 0, :], out[:, 1:, :].mean(dim=1)], dim=-1)
+            emb = self.proj.net(feat).numpy().astype(np.float32)
+            return l2_norm(emb, axis=-1)
 
 
-class SonicDecisionNanoEngine:
-    """Self-contained CPU inference engine for `SonicDecision-Nano` (`sonicdecision-pack/v1`)."""
+class SonicDecisionEngine:
+    """CPU ONNX Runtime inference engine for SonicDecision-Nano / Pro / Ultra."""
 
-    def __init__(self) -> None:
+    def __init__(self, tier: str = "Nano") -> None:
+        _ensure_deps()
+        import onnxruntime as ort
+        from safetensors import safe_open
+        from transformers import AutoTokenizer
+
+        self.tier = tier
+        repo_name = f"SonicDecision-{tier}"
         allow_files = [
             "manifest.json",
             "config.json",
@@ -149,106 +165,122 @@ class SonicDecisionNanoEngine:
             "backbone.safetensors",
             "heads.safetensors",
             "vision_bridge.safetensors",
+            "onnx/backbone_wasm_q4.onnx",
+            "onnx/backbone_fp16.onnx",
             "onnx/backbone.onnx",
             "onnx/heads.onnx",
         ]
-        local_override = os.environ.get("SONICDECISION_LOCAL_DIR")
+        local_override = os.environ.get("SONICDECISION_LOCAL_DIR") if tier == "Nano" else None
         if local_override and os.path.isdir(local_override):
             self.pack_dir = local_override
         else:
-            self.pack_dir = self._download_pack(allow_files)
+            self.pack_dir = self._download_pack(repo_name, allow_files)
 
         with open(os.path.join(self.pack_dir, "manifest.json"), "r", encoding="utf-8") as f:
             self.manifest = json.load(f)
 
-        self.effective_tau = float(self.manifest.get("effective_tau", 0.05465))
-        self.gate_thr = float(self.manifest.get("gate_thr", 0.99))
-        self.default_esc_thr = float(self.manifest.get("escalation_threshold", 0.60))
+        default_tau = {"Nano": 0.05465, "Pro": 0.06325, "Ultra": 0.05855}.get(tier, 0.05465)
+        default_thr = 0.99 if tier == "Nano" else 0.90
+        self.effective_tau = float(self.manifest.get("effective_tau", default_tau))
+        self.gate_thr = float(self.manifest.get("gate_thr", default_thr))
 
-        # Load tokenizer + vocab-pruned keep_ids remap table
         self.tokenizer = AutoTokenizer.from_pretrained(self.pack_dir)
-        with safe_open(os.path.join(self.pack_dir, "backbone.safetensors"), framework="pt") as sf:
-            bb_meta = json.loads((sf.metadata() or {}).get("meta", "{}"))
-        keep_ids = bb_meta.get("keep_ids")
-        if keep_ids is not None:
-            orig_vocab = max(int(max(keep_ids)) + 1, getattr(self.tokenizer, "vocab_size", 250037))
-            unk_new = 3 if 3 < len(keep_ids) else 0
-            self.id_map = np.full(orig_vocab, unk_new, dtype=np.int64)
-            self.id_map[np.asarray(keep_ids, dtype=np.int64)] = np.arange(len(keep_ids), dtype=np.int64)
-        else:
-            self.id_map = None
+        self.id_map = None
+        bb_st = os.path.join(self.pack_dir, "backbone.safetensors")
+        if tier == "Nano" and os.path.exists(bb_st):
+            with safe_open(bb_st, framework="pt") as sf:
+                bb_meta = json.loads((sf.metadata() or {}).get("meta", "{}"))
+            keep_ids = bb_meta.get("keep_ids")
+            if keep_ids is not None:
+                orig_vocab = max(int(max(keep_ids)) + 1, getattr(self.tokenizer, "vocab_size", 250037))
+                self.id_map = np.full(orig_vocab, 3 if 3 < len(keep_ids) else 0, dtype=np.int64)
+                self.id_map[np.asarray(keep_ids, dtype=np.int64)] = np.arange(len(keep_ids), dtype=np.int64)
 
-        # Load proto metadata for transparent route badges
         self.train_protos: Optional[np.ndarray] = None
         self.proto_names: List[str] = ["ag_news", "banking77", "massive", "dair", "ragtruth", "fin"]
-        with safe_open(os.path.join(self.pack_dir, "heads.safetensors"), framework="pt") as sf:
-            h_meta = json.loads((sf.metadata() or {}).get("meta", "{}"))
-            if "slots" in h_meta and isinstance(h_meta["slots"], list):
-                self.proto_names = [str(s) for s in h_meta["slots"]]
-            elif "proto_names" in h_meta and isinstance(h_meta["proto_names"], list):
-                self.proto_names = [str(s) for s in h_meta["proto_names"]]
-            if "meta.train_protos" in sf.keys():
-                self.train_protos = l2_norm(sf.get_tensor("meta.train_protos").float().numpy(), axis=-1)
+        heads_st = os.path.join(self.pack_dir, "heads.safetensors")
+        if os.path.exists(heads_st):
+            with safe_open(heads_st, framework="pt") as sf:
+                h_meta = json.loads((sf.metadata() or {}).get("meta", "{}"))
+                if isinstance(h_meta.get("slots"), list):
+                    self.proto_names = [str(s) for s in h_meta["slots"]]
+                elif isinstance(h_meta.get("proto_names"), list):
+                    self.proto_names = [str(s) for s in h_meta["proto_names"]]
+                if "meta.train_protos" in sf.keys():
+                    self.train_protos = l2_norm(sf.get_tensor("meta.train_protos").float().numpy(), axis=-1)
 
-        # ONNX Runtime CPU sessions
+        bb_path = None
+        for cand in ["onnx/backbone_wasm_q4.onnx", "onnx/backbone_fp16.onnx", "onnx/backbone.onnx"]:
+            p = os.path.join(self.pack_dir, cand)
+            if os.path.exists(p):
+                bb_path = p
+                break
+        if bb_path is None:
+            raise FileNotFoundError(
+                f"{repo_name} ONNX backbone is not yet synced on ModelScope. "
+                f"Please use SonicDecision-Nano here or try {tier} on HuggingFace Space."
+            )
+
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = min(4, os.cpu_count() or 2)
-        self.bb_sess = ort.InferenceSession(
-            os.path.join(self.pack_dir, "onnx", "backbone.onnx"),
-            sess_options=sess_opts,
-            providers=["CPUExecutionProvider"],
-        )
+        self.bb_sess = ort.InferenceSession(bb_path, sess_options=sess_opts, providers=["CPUExecutionProvider"])
         self.heads_sess = ort.InferenceSession(
-            os.path.join(self.pack_dir, "onnx", "heads.onnx"),
-            sess_options=sess_opts,
-            providers=["CPUExecutionProvider"],
+            os.path.join(self.pack_dir, "onnx", "heads.onnx"), sess_options=sess_opts, providers=["CPUExecutionProvider"]
         )
+        self.bb_file = os.path.basename(bb_path)
 
-        # Optional DINOv2-small vision bridge
-        self.vision = VisionBridge(os.path.join(self.pack_dir, "vision_bridge.safetensors"))
+        vis_path = os.path.join(self.pack_dir, "vision_bridge.safetensors")
+        self.vision = VisionBridge(vis_path) if (tier == "Nano" and os.path.exists(vis_path)) else None
         self._label_cache: Dict[str, np.ndarray] = {}
 
     @staticmethod
-    def _download_pack(allow_files: List[str]) -> str:
-        # Prefer ModelScope on ModelScope Studio; fallback to HuggingFace Hub
+    def _download_pack(repo_name: str, allow_files: List[str]) -> str:
         try:
             from modelscope.hub.api import HubApi
             from modelscope.hub.snapshot_download import snapshot_download as ms_download
 
             if MS_TOKEN:
                 HubApi().login(MS_TOKEN)
-            print(f"[SonicDecision] Downloading from ModelScope: {MS_REPO}")
-            return ms_download(model_id=MS_REPO, allow_patterns=allow_files)
+            return ms_download(model_id=f"{MS_ORG}/{repo_name}", allow_patterns=allow_files)
         except Exception as ms_err:
-            print(f"[SonicDecision] ModelScope download skipped ({ms_err}), trying HuggingFace: {HF_REPO}")
+            print(f"[SonicDecision] ModelScope download fallback ({ms_err})")
             from huggingface_hub import snapshot_download as hf_download
 
-            return hf_download(repo_id=HF_REPO, token=HF_TOKEN, allow_patterns=allow_files)
+            return hf_download(repo_id=f"{HF_ORG}/{repo_name}", token=HF_TOKEN, allow_patterns=allow_files)
 
-    def encode_texts(self, texts: Sequence[str], max_length: int = 256, prefix: str = "query: ") -> np.ndarray:
-        prefixed = [t if t.startswith(("query:", "passage:")) else f"{prefix}{t}" for t in texts]
-        toks = self.tokenizer(
-            prefixed,
-            padding=True,
-            truncation=True,
-            max_length=max_length,
-            return_tensors="np",
-        )
+    def encode_texts(self, texts: Sequence[str], max_length: int = 256, is_query: bool = True) -> np.ndarray:
+        if self.tier == "Ultra":
+            formatted = [
+                f"Instruct: Classify the text into the best matching category.\nQuery: {t}" if is_query else t
+                for t in texts
+            ]
+        elif self.tier == "Nano":
+            formatted = [t if t.startswith(("query:", "passage:")) else f"query: {t}" for t in texts]
+        else:
+            formatted = list(texts)
+
+        toks = self.tokenizer(formatted, padding=True, truncation=True, max_length=max_length - 1, return_tensors="np")
         input_ids = toks["input_ids"].astype(np.int64)
-        if self.id_map is not None:
-            input_ids = np.clip(input_ids, 0, len(self.id_map) - 1)
-            input_ids = self.id_map[input_ids]
         attn = toks["attention_mask"].astype(np.int64)
+
+        if self.tier == "Ultra":
+            eos_col = np.full((input_ids.shape[0], 1), 151643, dtype=np.int64)
+            one_col = np.ones((attn.shape[0], 1), dtype=np.int64)
+            input_ids = np.concatenate([input_ids, eos_col], axis=1)
+            attn = np.concatenate([attn, one_col], axis=1)
+        elif self.id_map is not None:
+            input_ids = self.id_map[np.clip(input_ids, 0, len(self.id_map) - 1)]
+
         emb = self.bb_sess.run(None, {"input_ids": input_ids, "attention_mask": attn})[0]
         return l2_norm(emb.astype(np.float32), axis=-1)
 
-    def encode_labels_cached(self, labels: Sequence[str], prefix: str = "passage: ") -> np.ndarray:
-        missing = [lb for lb in labels if f"{prefix}{lb}" not in self._label_cache]
+    def encode_labels_cached(self, labels: Sequence[str]) -> np.ndarray:
+        missing = [lb for lb in labels if lb not in self._label_cache]
         if missing:
-            embs = self.encode_texts(missing, max_length=96, prefix=prefix)
+            embs = self.encode_texts(missing, max_length=96, is_query=False)
             for lb, e in zip(missing, embs):
-                self._label_cache[f"{prefix}{lb}"] = e
-        return np.stack([self._label_cache[f"{prefix}{lb}"] for lb in labels], axis=0)
+                self._label_cache[lb] = e
+        return np.stack([self._label_cache[lb] for lb in labels], axis=0)
 
     def _score_embeddings(
         self,
@@ -258,10 +290,9 @@ class SonicDecisionNanoEngine:
         use_heads: bool = True,
         escalation_threshold: float = 0.60,
         tau: Optional[float] = None,
-        label_prefix: str = "query: ",
     ) -> Dict[str, object]:
         t_eff = self.effective_tau if tau is None else tau
-        ce = self.encode_labels_cached(labels, prefix=label_prefix)
+        ce = self.encode_labels_cached(labels)
         mu = l2_norm(np.mean(ce, axis=0, keepdims=True), axis=-1).astype(np.float32)
 
         route = "zeroshot"
@@ -275,34 +306,41 @@ class SonicDecisionNanoEngine:
                 route = f"expert:{slot_name}"
 
         if use_heads:
-            q = self.heads_sess.run(None, {"z": z.astype(np.float32), "menu_proto": mu})[0]
+            in_names = [i.name for i in self.heads_sess.get_inputs()]
+            if "zx" in in_names:
+                q = self.heads_sess.run(None, {"zx": z.astype(np.float32), "z_menu": ce.astype(np.float32)})[0]
+            elif "sx" in in_names:
+                q, gsim, ridx = self.heads_sess.run(None, {"sx": z.astype(np.float32), "mu_c": mu})
+                gate_sim = float(gsim[0])
+                idx = int(ridx[0])
+                if gate_sim >= self.gate_thr:
+                    route = f"expert:{self.proto_names[idx] if idx < len(self.proto_names) else idx}"
+            else:
+                q = self.heads_sess.run(None, {"z": z.astype(np.float32), "menu_proto": mu})[0]
             q = l2_norm(q.astype(np.float32), axis=-1)
         else:
             q = z
 
-        logits = (q @ ce.T)[0] / t_eff
-        probs = softmax(logits)
+        probs = softmax((q @ ce.T)[0] / t_eff)
         order = np.argsort(-probs)
         best_idx = int(order[0])
         conf = float(probs[best_idx])
         second = float(probs[order[1]]) if len(order) > 1 else 0.0
-        margin = conf - second
-        needs_esc = conf < escalation_threshold
-
         return {
+            "tier": self.tier,
             "choice": labels[best_idx],
             "probs": {labels[i]: float(probs[i]) for i in range(len(labels))},
             "confidence": conf,
-            "margin": margin,
+            "margin": conf - second,
             "route": route,
             "gate_sim": gate_sim,
-            "needs_escalation": needs_esc,
+            "needs_escalation": conf < escalation_threshold,
             "escalation_threshold": escalation_threshold,
         }
 
     def classify_text(self, prompt: str, labels: Sequence[str], escalation_threshold: float = 0.60) -> Dict[str, object]:
         t0 = time.perf_counter()
-        z = self.encode_texts([prompt], max_length=384, prefix="query: ")
+        z = self.encode_texts([prompt], max_length=384, is_query=True)
         res = self._score_embeddings(z, labels, use_heads=True, escalation_threshold=escalation_threshold)
         res["latency_ms"] = (time.perf_counter() - t0) * 1000.0
         return res
@@ -310,20 +348,16 @@ class SonicDecisionNanoEngine:
     def classify_image(self, image: Image.Image, labels: Sequence[str], escalation_threshold: float = 0.60) -> Dict[str, object]:
         t0 = time.perf_counter()
         z = self.vision.encode_images([image])
-        res = self._score_embeddings(
-            z,
-            labels,
-            use_heads=False,
-            escalation_threshold=escalation_threshold,
-            tau=0.07,
-        )
-        res["route"] = "vision:dinov2_bridge"
+        res = self._score_embeddings(z, labels, use_heads=False, escalation_threshold=escalation_threshold, tau=0.07)
+        res["route"] = "vision:dinov2_open_vocab"
         res["latency_ms"] = (time.perf_counter() - t0) * 1000.0
         return res
 
     def classify_video(
         self, video_path: str, labels: Sequence[str], escalation_threshold: float = 0.60, num_frames: int = 4
     ) -> Tuple[Dict[str, object], List[Image.Image]]:
+        import imageio.v3 as iio
+
         t0 = time.perf_counter()
         frames_np = iio.imread(video_path)
         if frames_np.ndim == 3:
@@ -331,41 +365,69 @@ class SonicDecisionNanoEngine:
         total = len(frames_np)
         idxs = np.linspace(0, max(total - 1, 0), num=min(num_frames, max(total, 1)), dtype=int)
         pil_frames = [Image.fromarray(frames_np[i]).convert("RGB") for i in idxs]
-        z_frames = self.vision.encode_images(pil_frames)
-        z_video = l2_norm(np.mean(z_frames, axis=0, keepdims=True), axis=-1)
-        res = self._score_embeddings(
-            z_video,
-            labels,
-            use_heads=False,
-            escalation_threshold=escalation_threshold,
-            tau=0.07,
-        )
+        z_video = l2_norm(np.mean(self.vision.encode_images(pil_frames), axis=0, keepdims=True), axis=-1)
+        res = self._score_embeddings(z_video, labels, use_heads=False, escalation_threshold=escalation_threshold, tau=0.07)
         res["route"] = f"video:{len(pil_frames)}f_temporal_pool"
         res["latency_ms"] = (time.perf_counter() - t0) * 1000.0
         return res, pil_frames
 
 
-print(f"[SonicDecision Space] Loading SonicDecision-Nano...")
-ENGINE = SonicDecisionNanoEngine()
-print("[SonicDecision Space] Engine ready!")
+def get_engine(tier: str = "Nano") -> SonicDecisionEngine:
+    if tier in _ENGINES:
+        return _ENGINES[tier]
+    with _ENGINES_LOCK:
+        if tier not in _ENGINES:
+            _ENGINES[tier] = SonicDecisionEngine(tier=tier)
+        return _ENGINES[tier]
+
+
+def _bg_warmup() -> None:
+    try:
+        get_engine("Nano")
+        print("[SonicDecision Studio] Nano background warmup complete!")
+    except Exception as e:
+        _ENGINE_ERRORS["Nano"] = str(e)
+        print(f"[SonicDecision Studio] Warmup error: {e}")
+
+
+threading.Thread(target=_bg_warmup, daemon=True).start()
 
 
 def parse_labels(raw_text: str) -> List[str]:
     return [line.strip() for line in raw_text.splitlines() if line.strip()]
 
 
-def format_status_md(res: Dict[str, object]) -> str:
+def format_status_md(res: Dict[str, object], lang: str = "中文") -> str:
     esc = bool(res["needs_escalation"])
+    is_zh = lang == "中文"
+    if is_zh:
+        badge = (
+            f"### ⚠️ 触发 System-2 级联告警 (`p_max = {res['confidence']:.1%} < {res['escalation_threshold']:.0%}`)"
+            if esc
+            else f"### ✅ System-1 极速放行 (`{res['choice']}`)"
+        )
+        decision_val = "⚠️ 交由 System-2（System-1 主动弃权）" if esc else f"`{res['choice']}`"
+        return (
+            f"{badge}\n\n"
+            f"| 指标 | 数值 |\n| :--- | :--- |\n"
+            f"| **当前模型** | `SonicDecision-{res['tier']}` |\n"
+            f"| **最终决策** | {decision_val} |\n"
+            f"| **校准置信度 (`p_max`)** | **{res['confidence']:.2%}** |\n"
+            f"| **Top-1 / Top-2 边际** | `{res['margin']:.2%}` |\n"
+            f"| **路由 / 门控相似度** | `{res['route']}` (`sim={res['gate_sim']:.4f}`) |\n"
+            f"| **CPU 端到端耗时** | **`{res['latency_ms']:.1f} ms`** |\n"
+        )
     badge = (
         f"### ⚠️ Escalate to System-2 LLM (`p_max = {res['confidence']:.1%} < {res['escalation_threshold']:.0%}`)"
         if esc
         else f"### ✅ System-1 Fast Path (`{res['choice']}`)"
     )
+    decision_val = "⚠️ Deferred to System-2 (Abstained)" if esc else f"`{res['choice']}`"
     return (
         f"{badge}\n\n"
-        f"| Metric | Value |\n"
-        f"| :--- | :--- |\n"
-        f"| **Top Decision** | `{res['choice']}` |\n"
+        f"| Metric | Value |\n| :--- | :--- |\n"
+        f"| **Active Model** | `SonicDecision-{res['tier']}` |\n"
+        f"| **Decision** | {decision_val} |\n"
         f"| **Calibrated Confidence (`p_max`)** | **{res['confidence']:.2%}** |\n"
         f"| **Top-1 vs Top-2 Margin** | `{res['margin']:.2%}` |\n"
         f"| **Route / Gate Similarity** | `{res['route']}` (`sim={res['gate_sim']:.4f}`) |\n"
@@ -373,161 +435,120 @@ def format_status_md(res: Dict[str, object]) -> str:
     )
 
 
-def run_text_demo(mode: str, prompt: str, labels_text: str, esc_thr: float):
+def run_text_demo(tier: str, lang: str, mode: str, prompt: str, labels_text: str, esc_thr: float):
     if not prompt or not prompt.strip():
-        return {}, "Please enter a prompt."
-    if mode == "Noul (True / False)":
-        labels = ["True — Yes / Supported / Grounded", "False — No / Contradicted / Hallucinated"]
-    elif mode == "Score (1–5 Ordinal)":
-        labels = [
-            "1 - Very Poor / Strongly Negative",
-            "2 - Poor / Somewhat Negative",
-            "3 - Neutral / Average",
-            "4 - Good / Positive",
-            "5 - Excellent / Strongly Positive",
-        ]
+        return {}, "请输入文本 / Please enter a prompt."
+    try:
+        eng = get_engine(tier)
+    except Exception as e:
+        return {}, f"### ℹ️ Model `{tier}` unavailable on this Studio\n\n`{e}`"
+
+    if mode.startswith("Noul"):
+        labels = (
+            ["True — 是 / 事实一致 / 无幻觉", "False — 否 / 矛盾 / 存在幻觉"]
+            if lang == "中文"
+            else ["True — Yes / Supported / Grounded", "False — No / Contradicted / Hallucinated"]
+        )
+    elif mode.startswith("Score"):
+        labels = (
+            ["1 - 极差", "2 - 较差", "3 - 中性", "4 - 良好", "5 - 极佳"]
+            if lang == "中文"
+            else ["1 - Very Poor", "2 - Poor", "3 - Neutral", "4 - Good", "5 - Excellent"]
+        )
     else:
         labels = parse_labels(labels_text)
         if len(labels) < 2:
-            return {}, "Please provide at least 2 candidate options (one per line)."
+            return {}, "请至少输入 2 个候选标签 / Please provide at least 2 candidate options."
 
-    res = ENGINE.classify_text(prompt.strip(), labels, escalation_threshold=float(esc_thr))
-    if mode == "Score (1–5 Ordinal)":
-        probs_arr = [res["probs"][lb] for lb in labels]
-        exp_score = sum((i + 1) * p for i, p in enumerate(probs_arr))
-        md = format_status_md(res) + f"\n**Expected Ordinal Score**: **`{exp_score:.2f} / 5.00`**"
-    else:
-        md = format_status_md(res)
+    res = eng.classify_text(prompt.strip(), labels, escalation_threshold=float(esc_thr))
+    md = format_status_md(res, lang=lang)
+    if mode.startswith("Score"):
+        exp_score = sum((i + 1) * res["probs"][lb] for i, lb in enumerate(labels))
+        md += f"\n**Expected Ordinal Score / 期望分值**: **`{exp_score:.2f} / 5.00`**"
     return res["probs"], md
 
 
-def run_image_demo(image: Optional[Image.Image], labels_text: str, esc_thr: float):
+def run_image_demo(lang: str, image: Optional[Image.Image], labels_text: str, esc_thr: float):
     if image is None:
-        return {}, "Please upload an image or click one of the preset examples below."
+        return {}, "请上传图片或点击下方预制案例 / Please upload an image or click a preset below."
     labels = parse_labels(labels_text)
     if len(labels) < 2:
-        return {}, "Please provide at least 2 candidate labels (one per line)."
-    res = ENGINE.classify_image(image, labels, escalation_threshold=float(esc_thr))
-    return res["probs"], format_status_md(res)
+        return {}, "请至少提供 2 个候选标签 / Please provide at least 2 labels."
+    eng = get_engine("Nano")
+    res = eng.classify_image(image, labels, escalation_threshold=float(esc_thr))
+    return res["probs"], format_status_md(res, lang=lang)
 
 
-def run_video_demo(video_path: Optional[str], labels_text: str, esc_thr: float):
+def run_video_demo(lang: str, video_path: Optional[str], labels_text: str, esc_thr: float):
     if not video_path:
-        return {}, [], "Please upload a short video (.mp4 / .gif) or click a preset example below."
+        return {}, [], "请上传短视频或点击下方预制案例 / Please upload a video or click a preset below."
     labels = parse_labels(labels_text)
     if len(labels) < 2:
-        return {}, [], "Please provide at least 2 candidate labels (one per line)."
-    res, frames = ENGINE.classify_video(video_path, labels, escalation_threshold=float(esc_thr), num_frames=4)
-    return res["probs"], frames, format_status_md(res)
+        return {}, [], "请至少提供 2 个候选标签 / Please provide at least 2 labels."
+    eng = get_engine("Nano")
+    res, frames = eng.classify_video(video_path, labels, escalation_threshold=float(esc_thr), num_frames=4)
+    return res["probs"], frames, format_status_md(res, lang=lang)
 
 
-def run_batch_demo(context: str, esc_thr: float):
+def run_batch_demo(tier: str, context: str, esc_thr: float):
     if not context or not context.strip():
-        return "Please enter a shared context."
+        return "请输入共享上下文 / Please enter a shared context."
+    try:
+        eng = get_engine(tier)
+    except Exception as e:
+        return f"### ℹ️ `{tier}` unavailable: `{e}`"
     t0 = time.perf_counter()
-    z = ENGINE.encode_texts([context.strip()], max_length=384, prefix="query: ")
+    z = eng.encode_texts([context.strip()], max_length=384, is_query=True)
     questions = [
-        ("Topic Routing (Choice)", ["World News", "Sports", "Business & Finance", "Science & Technology"]),
-        ("Financial Sentiment (Choice)", ["Positive financial outlook", "Neutral report", "Negative financial risk"]),
-        ("Urgent Escalation Needed? (Noul)", ["Yes, urgent incident or outage", "No, routine informational update"]),
+        ("Topic Routing / 主题路由 (Choice)", ["World News", "Sports", "Business & Finance", "Science & Technology"]),
+        ("Financial Sentiment / 金融情感 (Choice)", ["Positive financial outlook", "Neutral report", "Negative financial risk"]),
+        ("Urgent Escalation? / 紧急故障? (Noul)", ["Yes, urgent incident or outage", "No, routine informational update"]),
     ]
     rows = []
     for title, labels in questions:
-        r = ENGINE._score_embeddings(z, labels, use_heads=True, escalation_threshold=float(esc_thr))
+        r = eng._score_embeddings(z, labels, use_heads=True, escalation_threshold=float(esc_thr))
         flag = "⚠️ S2" if r["needs_escalation"] else "✅ S1"
         rows.append(f"| **{title}** | `{r['choice']}` | `{r['confidence']:.1%}` | `{r['margin']:.1%}` | {flag} |")
     total_ms = (time.perf_counter() - t0) * 1000.0
-    table = (
-        f"### ⚡ Single Context Encode → 3 Parallel Decisions in **`{total_ms:.1f} ms`**\n\n"
-        f"| Question | Decision | Confidence | Margin | Route |\n"
-        f"| :--- | :--- | :---: | :---: | :---: |\n"
+    return (
+        f"### ⚡ Single Context Encode (`{tier}`) → 3 Parallel Decisions in **`{total_ms:.1f} ms`**\n\n"
+        f"| Question | Decision | Confidence | Margin | Route |\n| :--- | :--- | :---: | :---: | :---: |\n"
         + "\n".join(rows)
     )
-    return table
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 IMG_DIR = os.path.join(BASE_DIR, "examples", "images")
 VID_DIR = os.path.join(BASE_DIR, "examples", "videos")
 
-TEXT_EXAMPLES = [
-    [
-        "Choice (Custom Menu)",
-        "NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.",
-        "World\nSports\nBusiness\nSci/Tech",
-        0.60,
-    ],
-    [
-        "Choice (Custom Menu)",
-        "My contactless debit card was declined twice at the supermarket even though my checking balance is sufficient.",
-        "card_payment_not_recognised\ndeclined_card_payment\nlost_or_stolen_card\nexchange_rate\nrequest_refund",
-        0.60,
-    ],
-    [
-        "Choice (Custom Menu)",
-        "帮我定一个明天早上七点半的闹钟，并提醒我带雨伞。",
-        "播放音乐 (play_music)\n查询天气 (weather_query)\n设置闹钟 (alarm_set)\n发送邮件 (email_send)\n日程安排 (calendar_set)",
-        0.60,
-    ],
-    [
-        "Choice (Custom Menu)",
-        "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.",
-        "Positive\nNeutral\nNegative",
-        0.60,
-    ],
-    [
-        "Noul (True / False)",
-        "Context: The Eiffel Tower in Paris was completed in 1889 for the World's Fair.\nClaim: The Eiffel Tower was built in 1925 as a radio station in London.",
-        "True\nFalse",
-        0.60,
-    ],
-    [
-        "Choice (Custom Menu)",
-        "The trophy doesn't fit into the brown suitcase because it is too large. What does 'it' refer to?",
-        "The trophy\nThe brown suitcase",
-        0.60,
-    ],
+ZH_TEXT_EXAMPLES = [
+    ["Nano", "中文", "Choice (自定义菜单 / Custom Menu)", "帮我定一个明天早上七点半的闹钟，并提醒我带雨伞。", "播放音乐 (play_music)\n查询天气 (weather_query)\n设置闹钟 (alarm_set)\n发送邮件 (email_send)\n日程安排 (calendar_set)", 0.60],
+    ["Nano", "中文", "Choice (自定义菜单 / Custom Menu)", "国产开源大模型在端侧推理框架上实现 4-bit 量化突破，单卡吞吐提升至每秒 3500 次查询。", "国际时政\n体育赛事\n商业财经\n前沿科技", 0.60],
+    ["Nano", "中文", "Choice (自定义菜单 / Custom Menu)", "我刚才在超市刷储蓄卡两次都被拒付了，但是卡里余额明明是够的。", "刷卡消费未识别\n银行卡支付被拒\n挂失或盗刷卡片\n查询外币汇率\n申请交易退款", 0.60],
+    ["Nano", "中文", "Choice (自定义菜单 / Custom Menu)", "公司第三季度云服务营收同比增长 34.2%，毛利率创历史新高，经营性现金流大幅转正。", "利好 / 积极\n中性 / 持平\n利空 / 消极", 0.60],
+    ["Nano", "中文", "Noul (布尔判断 / True-False)", "参考资料：埃菲尔铁塔位于法国巴黎战神广场，于 1889 年为世界博览会建成。\n待核验陈述：埃菲尔铁塔于 1925 年在英国伦敦建成。", "True\nFalse", 0.60],
+    ["Nano", "中文", "Choice (自定义菜单 / Custom Menu)", "奖杯放不进手提箱里，因为它太大了。请问这里的“它”指的是什么？", "奖杯\n手提箱", 0.60],
+]
+
+EN_TEXT_EXAMPLES = [
+    ["Nano", "English", "Choice (自定义菜单 / Custom Menu)", "NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.", "World\nSports\nBusiness\nSci/Tech", 0.60],
+    ["Nano", "English", "Choice (自定义菜单 / Custom Menu)", "My contactless debit card was declined twice at the supermarket even though my checking balance is sufficient.", "card_payment_not_recognised\ndeclined_card_payment\nlost_or_stolen_card\nexchange_rate\nrequest_refund", 0.60],
+    ["Nano", "English", "Choice (自定义菜单 / Custom Menu)", "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.", "Positive\nNeutral\nNegative", 0.60],
+    ["Nano", "English", "Noul (布尔判断 / True-False)", "Context: The Eiffel Tower in Paris was completed in 1889.\nClaim: The Eiffel Tower was built in 1925 in London.", "True\nFalse", 0.60],
+    ["Nano", "English", "Choice (自定义菜单 / Custom Menu)", "The trophy doesn't fit into the brown suitcase because it is too large. What does 'it' refer to?", "The trophy\nThe brown suitcase", 0.60],
 ]
 
 IMAGE_EXAMPLES = [
-    [
-        os.path.join(IMG_DIR, "cat.jpg"),
-        "a photo of a cute orange cat\na photo of a red sports car\na bowl of Japanese ramen noodles\na snow-capped alpine mountain and lake\na photo of a golden retriever dog",
-        0.60,
-    ],
-    [
-        os.path.join(IMG_DIR, "sports_car.jpg"),
-        "一辆红色跑车 (a red sports car)\n一只橘猫 (an orange cat)\n一碗拉面 (a bowl of ramen)\n雪山与湖泊 (snow mountain and lake)\n一架民航客机 (an airplane)",
-        0.60,
-    ],
-    [
-        os.path.join(IMG_DIR, "ramen.jpg"),
-        "a bowl of Japanese ramen soup\na pepperoni pizza\na plate of sushi\na cup of iced coffee\na cute orange cat",
-        0.60,
-    ],
-    [
-        os.path.join(IMG_DIR, "mountain.jpg"),
-        "snow-capped mountain and turquoise glacial lake\nsunny tropical beach with palm trees\nbusy downtown city skyline at night\nred sports car on a highway\na bowl of hot ramen",
-        0.60,
-    ],
+    ["English", os.path.join(IMG_DIR, "cat.jpg"), "a photo of a cute orange cat\na photo of a red sports car\na bowl of Japanese ramen noodles\na snow-capped alpine mountain and lake\na photo of a golden retriever dog", 0.60],
+    ["中文", os.path.join(IMG_DIR, "sports_car.jpg"), "一辆红色跑车 (a red sports car)\n一只橘猫 (an orange cat)\n一碗拉面 (a bowl of ramen)\n雪山与湖泊 (snow mountain and lake)\n一架民航客机 (an airplane)", 0.60],
+    ["English", os.path.join(IMG_DIR, "ramen.jpg"), "a bowl of Japanese ramen soup\na pepperoni pizza\na plate of sushi\na cup of iced coffee\na cute orange cat", 0.60],
+    ["English", os.path.join(IMG_DIR, "mountain.jpg"), "snow-capped mountain and turquoise glacial lake\nsunny tropical beach with palm trees\nbusy downtown city skyline at night\nred sports car on a highway\na bowl of hot ramen", 0.60],
 ]
 
 VIDEO_EXAMPLES = [
-    [
-        os.path.join(VID_DIR, "alpine_lake_drone.mp4"),
-        "aerial drone view of a snow mountain and glacial lake\nclose-up of cooking hot ramen noodles\na cute cat sitting near a sunlit window\na red sports car driving on a coastal road",
-        0.60,
-    ],
-    [
-        os.path.join(VID_DIR, "orange_cat_window.mp4"),
-        "一只坐在窗边的橘猫 (an orange cat sitting by a window)\n雪山冰川湖航拍 (alpine mountain lake drone shot)\n热气腾腾的日式拉面 (steaming Japanese ramen bowl)\n城市街道交通 (city street traffic)",
-        0.60,
-    ],
-    [
-        os.path.join(VID_DIR, "ramen_closeup.mp4"),
-        "steaming bowl of Japanese tonkotsu ramen food closeup\na cute orange tabby cat portrait\nsnow-capped mountain reflection in lake\na sleek red sports car at sunset",
-        0.60,
-    ],
+    ["English", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "aerial drone view of a snow mountain and glacial lake\nclose-up of cooking hot ramen noodles\na cute cat sitting near a sunlit window\na red sports car driving on a coastal road", 0.60],
+    ["中文", os.path.join(VID_DIR, "orange_cat_window.mp4"), "一只坐在窗边的橘猫 (an orange cat sitting by a window)\n雪山冰川湖航拍 (alpine mountain lake drone shot)\n热气腾腾的日式拉面 (steaming Japanese ramen bowl)\n城市街道交通 (city street traffic)", 0.60],
+    ["English", os.path.join(VID_DIR, "ramen_closeup.mp4"), "steaming bowl of Japanese tonkotsu ramen food closeup\na cute orange tabby cat portrait\nsnow-capped mountain reflection in lake\na sleek red sports car at sunset", 0.60],
 ]
 
 _THEME = gr.themes.Soft(primary_hue="indigo", secondary_hue="cyan")
@@ -537,9 +558,10 @@ _BLOCKS_KW = {"title": "SonicDecision Demo"} if _GRADIO_MAJOR >= 6 else {"theme"
 with gr.Blocks(**_BLOCKS_KW) as demo:
     gr.Markdown(
         """
-# ⚡ SonicDecision — Ultra-Compact Bilingual System-1 Decision Router
-**Live CPU Demo (`agentex-ai/SonicDecision-Nano`)** · `63.5 MiB` Text + `23.1 MiB` `DINOv2-small` Vision Bridge · **Calibrated Confidence & System-2 Escalation**
+# ⚡ SonicDecision — Pure-JEPA Multilingual System-1 Decision Router
+**纯 JEPA 多语言决策路由模型（零自回归解码）** · `63.5 – 327.3 MiB` · **开放词表 `DINOv2-small` 视觉桥（96.6% CIFAR-10 / 99.0% 4 帧视频）** · **温度校准 System-2 级联**
 
+[![Docs](https://img.shields.io/badge/📚_Docs-EN%20%7C%20中文-6366f1)](https://sonicdecision-docs.vercel.app)
 [![Nano](https://img.shields.io/badge/🤗_Nano-63.5_MiB-blue)](https://huggingface.co/agentex-ai/SonicDecision-Nano)
 [![Pro](https://img.shields.io/badge/🤗_Pro-200.2_MiB_·_256K-indigo)](https://huggingface.co/agentex-ai/SonicDecision-Pro)
 [![Ultra](https://img.shields.io/badge/🤗_Ultra-327.3_MiB_·_85.95%25-purple)](https://huggingface.co/agentex-ai/SonicDecision-Ultra)
@@ -547,116 +569,80 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
         """
     )
 
+    with gr.Row():
+        lang_sel = gr.Radio(["中文", "English"], value="中文", label="界面语言 / UI Language")
+        tier_sel = gr.Dropdown(["Nano", "Pro", "Ultra"], value="Nano", label="模型档位 / Model Tier (Text & Batch)")
+
     with gr.Tabs():
-        with gr.Tab("📝 Text Decision (EN + ZH)"):
+        with gr.Tab("📝 文本决策 / Text Decision"):
             with gr.Row():
                 with gr.Column(scale=3):
                     t_mode = gr.Radio(
-                        ["Choice (Custom Menu)", "Noul (True / False)", "Score (1–5 Ordinal)"],
-                        value="Choice (Custom Menu)",
-                        label="Decision Primitive",
+                        ["Choice (自定义菜单 / Custom Menu)", "Noul (布尔判断 / True-False)", "Score (1–5 有序评分 / Ordinal)"],
+                        value="Choice (自定义菜单 / Custom Menu)",
+                        label="决策原语 / Decision Primitive",
                     )
-                    t_prompt = gr.Textbox(
-                        lines=3,
-                        label="Input Text / Context (EN or 中文)",
-                        value=TEXT_EXAMPLES[0][1],
-                    )
-                    t_labels = gr.Textbox(
-                        lines=5,
-                        label="Candidate Menu (one option per line, used in Choice mode)",
-                        value=TEXT_EXAMPLES[0][2],
-                    )
-                    t_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 Escalation Threshold (p_max)")
-                    t_btn = gr.Button("⚡ Run System-1 Decision", variant="primary")
+                    t_prompt = gr.Textbox(lines=3, label="输入文本 / Input Prompt (多语言 Multilingual)", value=ZH_TEXT_EXAMPLES[0][3])
+                    t_labels = gr.Textbox(lines=5, label="候选菜单 / Candidate Menu (每行一个)", value=ZH_TEXT_EXAMPLES[0][4])
+                    t_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联阈值 / Escalation Threshold (p_max)")
+                    t_btn = gr.Button("⚡ 运行决策 / Run Decision", variant="primary")
                 with gr.Column(scale=2):
-                    t_label_out = gr.Label(num_top_classes=6, label="Calibrated Probabilities")
+                    t_label_out = gr.Label(num_top_classes=6, label="校准概率分布 / Calibrated Probabilities")
                     t_md_out = gr.Markdown()
 
-            gr.Examples(
-                examples=TEXT_EXAMPLES,
-                inputs=[t_mode, t_prompt, t_labels, t_esc],
-                outputs=[t_label_out, t_md_out],
-                fn=run_text_demo,
-                cache_examples=False,
-                label="Built-in Text Presets (News · Banking · 中文助手 · Finance · RAG Guard · System-2 Escalation)",
-            )
-            t_btn.click(run_text_demo, [t_mode, t_prompt, t_labels, t_esc], [t_label_out, t_md_out])
+            gr.Examples(examples=ZH_TEXT_EXAMPLES, inputs=[tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc], outputs=[t_label_out, t_md_out], fn=run_text_demo, cache_examples=False, label="🇨🇳 中文预制案例 / Chinese Presets")
+            gr.Examples(examples=EN_TEXT_EXAMPLES, inputs=[tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc], outputs=[t_label_out, t_md_out], fn=run_text_demo, cache_examples=False, label="🌐 English Presets / 英文预制案例")
+            t_btn.click(run_text_demo, [tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc], [t_label_out, t_md_out])
 
-        with gr.Tab("🖼️ Image Zero-Shot (DINOv2 Bridge)"):
+        with gr.Tab("🖼️ 图像零样本 / Image Zero-Shot"):
             with gr.Row():
                 with gr.Column(scale=3):
-                    i_img = gr.Image(type="pil", label="Upload Image or Click a Preset Below", height=320)
-                    i_labels = gr.Textbox(
-                        lines=5,
-                        label="Zero-Shot Text Labels (EN or 中文, one per line)",
-                        value=IMAGE_EXAMPLES[0][1],
-                    )
-                    i_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 Escalation Threshold")
-                    i_btn = gr.Button("🖼️ Classify Image", variant="primary")
+                    i_img = gr.Image(type="pil", label="上传图片或点击下方案例 / Upload Image", height=320)
+                    i_labels = gr.Textbox(lines=5, label="零样本候选标签 / Zero-Shot Labels (EN or 中文)", value=IMAGE_EXAMPLES[0][2])
+                    i_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联阈值")
+                    i_btn = gr.Button("🖼️ 图像分类 / Classify Image", variant="primary")
                 with gr.Column(scale=2):
-                    i_label_out = gr.Label(num_top_classes=6, label="Zero-Shot Probabilities")
+                    i_label_out = gr.Label(num_top_classes=6, label="零样本概率 / Zero-Shot Probabilities")
                     i_md_out = gr.Markdown()
 
-            gr.Examples(
-                examples=[ex for ex in IMAGE_EXAMPLES if os.path.exists(ex[0])],
-                inputs=[i_img, i_labels, i_esc],
-                outputs=[i_label_out, i_md_out],
-                fn=run_image_demo,
-                cache_examples=False,
-                label="Built-in Image Presets (Cat · Sports Car · Ramen · Alpine Mountain)",
-            )
-            i_btn.click(run_image_demo, [i_img, i_labels, i_esc], [i_label_out, i_md_out])
+            gr.Examples(examples=[ex for ex in IMAGE_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, i_img, i_labels, i_esc], outputs=[i_label_out, i_md_out], fn=run_image_demo, cache_examples=False, label="内置高清图案例 / Image Presets (Cat · Sports Car · Ramen · Mountain)")
+            i_btn.click(run_image_demo, [lang_sel, i_img, i_labels, i_esc], [i_label_out, i_md_out])
 
-        with gr.Tab("🎬 Video 4-Frame Classification"):
+        with gr.Tab("🎬 视频 4 帧分类 / Video 4-Frame"):
             with gr.Row():
                 with gr.Column(scale=3):
-                    v_vid = gr.Video(label="Upload Short Video (.mp4 / .webm) or Click a Preset Below", height=300)
-                    v_labels = gr.Textbox(
-                        lines=5,
-                        label="Zero-Shot Video Scene / Action Labels (EN or 中文, one per line)",
-                        value=VIDEO_EXAMPLES[0][1],
-                    )
-                    v_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 Escalation Threshold")
-                    v_btn = gr.Button("🎬 Classify Video (4-Frame Pooling)", variant="primary")
+                    v_vid = gr.Video(label="上传短视频 (.mp4 / .webm) 或点击下方案例", height=300)
+                    v_labels = gr.Textbox(lines=5, label="视频零样本标签 / Video Labels (EN or 中文)", value=VIDEO_EXAMPLES[0][2])
+                    v_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联阈值")
+                    v_btn = gr.Button("🎬 4 帧视频分类 / Classify Video", variant="primary")
                 with gr.Column(scale=2):
-                    v_label_out = gr.Label(num_top_classes=6, label="Video Zero-Shot Probabilities")
-                    v_gallery = gr.Gallery(label="4 Extracted Keyframes", columns=4, height=140)
+                    v_label_out = gr.Label(num_top_classes=6, label="视频零样本概率 / Video Probabilities")
+                    v_gallery = gr.Gallery(label="抽取的 4 帧关键帧 / 4 Extracted Keyframes", columns=4, height=140)
                     v_md_out = gr.Markdown()
 
-            gr.Examples(
-                examples=[ex for ex in VIDEO_EXAMPLES if os.path.exists(ex[0])],
-                inputs=[v_vid, v_labels, v_esc],
-                outputs=[v_label_out, v_gallery, v_md_out],
-                fn=run_video_demo,
-                cache_examples=False,
-                label="Built-in Video Presets (Alpine Drone · Cat by Window · Ramen Close-up)",
-            )
-            v_btn.click(run_video_demo, [v_vid, v_labels, v_esc], [v_label_out, v_gallery, v_md_out])
+            gr.Examples(examples=[ex for ex in VIDEO_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, v_vid, v_labels, v_esc], outputs=[v_label_out, v_gallery, v_md_out], fn=run_video_demo, cache_examples=False, label="内置短视频案例 / Video Presets")
+            v_btn.click(run_video_demo, [lang_sel, v_vid, v_labels, v_esc], [v_label_out, v_gallery, v_md_out])
 
-        with gr.Tab("⚡ Batch & 3-Tier Lineup"):
+        with gr.Tab("⚡ 批量并行 & 三档对比 / Batch & Lineup"):
             with gr.Row():
                 with gr.Column(scale=2):
-                    b_ctx = gr.Textbox(
-                        lines=4,
-                        label="Shared Context (Encoded Once → Evaluated Against 3 Independent Questions)",
-                        value="Q3 earnings beat Wall Street estimates by 14% after strong AI cloud demand, though European retail revenue remained flat.",
-                    )
-                    b_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 Escalation Threshold")
-                    b_btn = gr.Button("⚡ Run Parallel Batch", variant="primary")
+                    b_ctx = gr.Textbox(lines=4, label="共享上下文（只编码一次 → 并行评估 3 个独立问题）", value="Q3 earnings beat Wall Street estimates by 14% after strong AI cloud demand, though European retail revenue remained flat.")
+                    b_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联阈值")
+                    b_btn = gr.Button("⚡ 并行批量推理 / Run Parallel Batch", variant="primary")
                 with gr.Column(scale=3):
                     b_out = gr.Markdown()
-            b_btn.click(run_batch_demo, [b_ctx, b_esc], [b_out])
+            b_btn.click(run_batch_demo, [tier_sel, b_ctx, b_esc], [b_out])
 
             gr.Markdown(
                 """
 ---
-### SonicDecision 3-Tier Production Lineup (24,245-item Full Jev Suite + 600 Strictly-Unseen OOD)
+### SonicDecision 纯 JEPA 多语言三档矩阵（24,245 全量基准 + 600 零泄露 OOD）
 
-| Tier | Footprint | Full Jev Acc | Strictly-Unseen OOD | Image (CIFAR-100) | Video (4-Frame) | Context | Calibration (`ECE-15`) |
+| 档位 | 核心体积 | 24,245 全量 | 600 OOD | 图像 (C10 / C100) | 视频 (4 帧) | 上下文 | 校准 (`ECE-15`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **[SonicDecision-Nano](https://huggingface.co/agentex-ai/SonicDecision-Nano)** *(live in this Space)* | `63.5 MiB` (`+23.1` vis) | `82.11%` | `70.33%` | `86.70%` | `97.0%` | `512` (`64K` chunk) | `0.0712` (`T=1.093`) |
-| **[SonicDecision-Pro](https://huggingface.co/agentex-ai/SonicDecision-Pro)** ★ | `200.2 MiB` (native MM) | `83.75%` | `74.33%` | `71.5%` | `91.0%` | **`256K` native** | `0.0616` (`T=1.265`) |
-| **[SonicDecision-Ultra](https://huggingface.co/agentex-ai/SonicDecision-Ultra)** 🔥 | `327.3 MiB` (`+23.8` vis) | **`85.95%`** | **`87.67%`** | **`86.71%`** | **`99.0%`** | **`32K` native** (`256K` chunk) | **`0.0599`** (`T=1.171`) |
+| **[SonicDecision-Nano](https://modelscope.cn/models/agentex/SonicDecision-Nano)** | `63.5 MiB` (`+23.1` 视觉) | `82.11%` | `70.33%` | `96.5%` / `87.5%` | `97.0%` | `512` (`64K` 分块) | `0.0712` |
+| **[SonicDecision-Pro](https://modelscope.cn/models/agentex/SonicDecision-Pro)** ★ | `200.2 MiB` (原生多模态) | `83.75%` | `74.33%` | `91.0%` / `71.5%` | `91.0%` | **`256K` 原生** | `0.0616` |
+| **[SonicDecision-Ultra](https://modelscope.cn/models/agentex/SonicDecision-Ultra)** 🔥 | `327.3 MiB` (`+23.7` 视觉) | **`85.95%`** | **`87.67%`** | **`96.6%` / `88.2%`** | **`99.0%`** | **`32K` 原生** (`256K`) | **`0.0599`** |
                 """
             )
 
