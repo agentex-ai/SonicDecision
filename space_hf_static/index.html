@@ -245,9 +245,9 @@
         lblPresets: "One-Click English Presets",
         readyBadge: "Ready — Click Load Model above to run live browser inference",
         tiers: [
-          ["nano", "SonicDecision-Nano (114.8 MiB FP16 · Fastest)"],
+          ["nano", "SonicDecision-Nano (30.0 MiB Q4 · 1s Instant)"],
           ["pro", "SonicDecision-Pro (334.2 MiB Slim · 256K RoPE)"],
-          ["ultra", "SonicDecision-Ultra (373.5 MiB Q4 · Best Acc)"]
+          ["ultra", "SonicDecision-Ultra (299.0 MiB Q4 · Best Acc)"]
         ],
         modes: [
           ["choice", "Choice — Custom 2–255 Candidate Classification"],
@@ -330,9 +330,9 @@
         lblPresets: "一键中文案例",
         readyBadge: "就绪 — 点击上方「加载模型」开始浏览器实时推理",
         tiers: [
-          ["nano", "SonicDecision-Nano（114.8 MiB FP16 · 极速推荐）"],
+          ["nano", "SonicDecision-Nano（30.0 MiB Q4 · 1 秒极速加载）"],
           ["pro", "SonicDecision-Pro（334.2 MiB 瘦身 · 256K RoPE）"],
-          ["ultra", "SonicDecision-Ultra（373.5 MiB Q4 · 最高精度）"]
+          ["ultra", "SonicDecision-Ultra（299.0 MiB Q4 · 最高精度）"]
         ],
         modes: [
           ["choice", "Choice — 自定义 2–255 候选分类路由"],
@@ -693,17 +693,17 @@
         const hRes = await createSessionWasm(`${baseUrl}/onnx/heads.onnx`);
         state.headsSess = hRes.sess;
 
-        const bbFile = isUltra ? "onnx/backbone_q4.onnx" : (isPro ? "onnx/backbone_q4.onnx" : "onnx/backbone_fp16.onnx");
+        const bbFile = isUltra ? "onnx/backbone_wasm_q4.onnx" : (isPro ? "onnx/backbone_q4.onnx" : "onnx/backbone_wasm_q4.onnx");
         const bbUrl = `${baseUrl}/${bbFile}`;
         let bRes;
         if (!isUltra && !isPro) {
-          // Nano (114.8 MiB FP16): Cache API persistent cache + live progress bar
+          // Nano (30.0 MiB Q4): Cache API persistent cache + live progress bar
           const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
           setStatus(`4/4 Initializing <code>${bbFile}</code> on WASM SIMD...`);
           bRes = await createSessionWasm(bbBuf);
         } else {
-          // Pro (334.2 MiB) & Ultra (373.5 MiB): stream by URL directly
-          setStatus(`4/4 Streaming <code>${bbFile}</code> (${isUltra ? "373.5 MiB Q4" : "334.2 MiB Slim"}) into WASM SIMD...`);
+          // Pro (334.2 MiB) & Ultra (299.0 MiB): stream by URL directly
+          setStatus(`4/4 Streaming <code>${bbFile}</code> (${isUltra ? "299.0 MiB Q4" : "334.2 MiB Slim"}) into WASM SIMD...`);
           bRes = await createSessionWasm(bbUrl);
         }
         state.bbSess = bRes.sess;
@@ -760,15 +760,21 @@
         }
 
         let q;
+        const inNames = state.headsSess.inputNames || [];
         if (state.tier === "pro") {
-          const hOut = await state.headsSess.run({
-            sx: new ort.Tensor("float32", z, [1, dim]),
-            mu_c: new ort.Tensor("float32", mu, [1, dim])
-          });
-          q = l2norm(hOut.q.data);
-          gateSim = Number(hOut.gate_sim.data[0]);
-          const rIdx = Number(hOut.route_idx.data[0]);
-          if (gateSim >= gateThr) route = `expert:${state.protoNames[rIdx] || rIdx}`;
+          const flatCe = new Float32Array(labelEmbs.length * dim);
+          labelEmbs.forEach((e, idx) => flatCe.set(e, idx * dim));
+          const feeds = inNames.includes("zx")
+            ? { zx: new ort.Tensor("float32", z, [1, dim]), z_menu: new ort.Tensor("float32", flatCe, [labelEmbs.length, dim]) }
+            : { sx: new ort.Tensor("float32", z, [1, dim]), mu_c: new ort.Tensor("float32", mu, [1, dim]) };
+          const hOut = await state.headsSess.run(feeds);
+          const outKey = Object.keys(hOut)[0];
+          q = l2norm(hOut[outKey].data);
+          if (hOut.gate_sim) gateSim = Number(hOut.gate_sim.data[0]);
+          if (hOut.route_idx) {
+            const rIdx = Number(hOut.route_idx.data[0]);
+            if (gateSim >= gateThr) route = `expert:${state.protoNames[rIdx] || rIdx}`;
+          }
         } else {
           const hOut = await state.headsSess.run({
             z: new ort.Tensor("float32", z, [1, dim]),
