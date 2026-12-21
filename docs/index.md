@@ -34,14 +34,11 @@ features:
     details: Per-tier temperature calibration (ECE-15 down to 0.0599) returns confidence (p_max) and margin on every call, automatically escalating uncertain cases (p_max < 0.60) to System-2 LLMs.
   - icon: 🖼️
     title: Full Multimodal (Text + Image + Video)
-    details: Up to 86.71% full CIFAR-100 and 99.0% 4-frame video classification via Pro's native vision tower or Nano/Ultra's optional +23 MiB frozen DINOv2-small bridge.
-  - icon: 📦
-    title: Unified sonicdecision-pack/v1
-    details: Zero scattered .pt files. Every repo ships clean safetensors, FP16 weights, verified ONNX graphs, and GGUF (Ultra) for frictionless cross-runtime deployment.
+    details: Up to 96.6% CIFAR-10, 88.2% CIFAR-100, and 99.0% 4-frame video classification via Pro's native vision tower or Nano/Ultra's optional +23 MiB frozen DINOv2-small open-vocab bridge.
   - icon: 📏
     title: Long-Context Ready (8K → 256K)
     details: Native 256K RoPE on Pro (accelerated with Unsloth PR #238 Triton RoPE), 32K RoPE on Ultra, and Menu-Aware Attention Chunk Pooling across all 5 SDKs.
-  - icon: 🛠️
-    title: 5-Language Zero-Bloat SDKs
-    details: Consistent noul, choice (2–255), score (2–10), and parallel batch APIs in Python, Go, TypeScript/JS, Rust, and C++17.
+  - icon: 📦
+    title: Unified Pack & 5-Language SDKs
+    details: Zero scattered .pt files. Ships safetensors, FP16, quantized ONNX (WebGPU), GGUF, and mobile ncnn with consistent noul/choice/score/batch SDKs in Python, Go, TS, Rust, and C++17.
 ---
