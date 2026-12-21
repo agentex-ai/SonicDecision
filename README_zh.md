@@ -124,6 +124,18 @@
 
 ---
 
+## Agent 技能包（`SKILL.md`）
+
+为你的编码 Agent（Antigravity、Claude Code、Cursor、Codex）一键挂载 SonicDecision 精确参数、`sonicdecision-pack/v1` 契约与 System-2 级联最佳实践：
+
+```bash
+npx skills add agentex-ai/SonicDecision
+```
+
+详见 [`skills/sonicdecision/SKILL.md`](skills/sonicdecision/SKILL.md)。
+
+---
+
 ## 引用
 
 如果你的研究或生产系统使用了 **SonicDecision** 模型、SDK 或评测基准，欢迎按以下格式引用：

@@ -158,6 +158,18 @@ r_batch = client.batch(context, [
 
 ---
 
+## Agent Skill (`SKILL.md`)
+
+Give your coding agent (Antigravity, Claude Code, Cursor, Codex) exact SonicDecision constants, `sonicdecision-pack/v1` contracts, and System-2 escalation patterns:
+
+```bash
+npx skills add agentex-ai/SonicDecision
+```
+
+See [`skills/sonicdecision/SKILL.md`](skills/sonicdecision/SKILL.md).
+
+---
+
 ## Citation
 
 If you use **SonicDecision** models, SDKs, or benchmarks in your research or production systems, please cite:
