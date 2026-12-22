@@ -490,26 +490,41 @@ def run_video_demo(lang: str, video_path: Optional[str], labels_text: str, esc_t
     return res["probs"], frames, format_status_md(res, lang=lang)
 
 
-def run_batch_demo(tier: str, context: str, esc_thr: float):
+def run_batch_demo(tier: str, lang: str, context: str, esc_thr: float):
+    is_zh = lang == "中文"
     if not context or not context.strip():
-        return "请输入共享上下文 / Please enter a shared context."
+        return "请输入共享上下文。" if is_zh else "Please enter a shared context."
     try:
         eng = get_engine(tier)
     except Exception as e:
-        return f"### ℹ️ `{tier}` unavailable: `{e}`"
+        return f"### ℹ️ `{tier}` 暂不可用: `{e}`" if is_zh else f"### ℹ️ `{tier}` unavailable: `{e}`"
     t0 = time.perf_counter()
     z = eng.encode_texts([context.strip()], max_length=384, is_query=True)
-    questions = [
-        ("Topic Routing / 主题路由 (Choice)", ["World News", "Sports", "Business & Finance", "Science & Technology"]),
-        ("Financial Sentiment / 金融情感 (Choice)", ["Positive financial outlook", "Neutral report", "Negative financial risk"]),
-        ("Urgent Escalation? / 紧急故障? (Noul)", ["Yes, urgent incident or outage", "No, routine informational update"]),
-    ]
+    questions = (
+        [
+            ("主题路由 (Choice)", ["国际时政", "体育赛事", "商业财经", "前沿科技"]),
+            ("金融情感 (Choice)", ["利好 / 积极", "中性 / 持平", "利空 / 消极"]),
+            ("紧急故障拦截 (Noul)", ["是，紧急线上故障或事故", "否，常规信息公告"]),
+        ]
+        if is_zh
+        else [
+            ("Topic Routing (Choice)", ["World News", "Sports", "Business & Finance", "Science & Technology"]),
+            ("Financial Sentiment (Choice)", ["Positive financial outlook", "Neutral report", "Negative financial risk"]),
+            ("Urgent Incident? (Noul)", ["Yes, urgent incident or outage", "No, routine informational update"]),
+        ]
+    )
     rows = []
     for title, labels in questions:
         r = eng._score_embeddings(z, labels, use_heads=True, escalation_threshold=float(esc_thr))
         flag = "⚠️ S2" if r["needs_escalation"] else "✅ S1"
         rows.append(f"| **{title}** | `{r['choice']}` | `{r['confidence']:.1%}` | `{r['margin']:.1%}` | {flag} |")
     total_ms = (time.perf_counter() - t0) * 1000.0
+    if is_zh:
+        return (
+            f"### ⚡ 单次编码（`{tier}`）→ 3 项并行决策，总耗时 **`{total_ms:.1f} ms`**\n\n"
+            f"| 问题 | 决策结果 | 置信度 | 边际 | 路由 |\n| :--- | :--- | :---: | :---: | :---: |\n"
+            + "\n".join(rows)
+        )
     return (
         f"### ⚡ Single Context Encode (`{tier}`) → 3 Parallel Decisions in **`{total_ms:.1f} ms`**\n\n"
         f"| Question | Decision | Confidence | Margin | Route |\n| :--- | :--- | :---: | :---: | :---: |\n"
@@ -539,16 +554,29 @@ EN_TEXT_EXAMPLES = [
     ["Nano", "English", "Choice", "The trophy doesn't fit into the brown suitcase because it is too large. What does 'it' refer to?", "The trophy\nThe brown suitcase", 0.60],
 ]
 
-IMAGE_EXAMPLES = [
-    ["English", os.path.join(IMG_DIR, "cat.jpg"), "a photo of a cute orange cat\na photo of a red sports car\na bowl of Japanese ramen noodles\na snow-capped alpine mountain and lake\na photo of a golden retriever dog", 0.60],
+ZH_IMAGE_EXAMPLES = [
+    ["中文", os.path.join(IMG_DIR, "cat.jpg"), "一只可爱的橘猫\n一辆红色跑车\n一碗日式拉面\n雪山与冰川湖\n一只金毛犬", 0.60],
     ["中文", os.path.join(IMG_DIR, "sports_car.jpg"), "一辆红色跑车\n一只橘猫\n一碗拉面\n雪山与湖泊\n一架民航客机", 0.60],
+    ["中文", os.path.join(IMG_DIR, "ramen.jpg"), "一碗日式豚骨拉面\n一份意式披萨\n一盘寿司\n一杯冰咖啡\n一只橘猫", 0.60],
+    ["中文", os.path.join(IMG_DIR, "mountain.jpg"), "雪山与冰川湖风景\n阳光热带海滩\n繁华城市夜景\n公路红色跑车\n一碗热拉面", 0.60],
+]
+
+EN_IMAGE_EXAMPLES = [
+    ["English", os.path.join(IMG_DIR, "cat.jpg"), "a photo of a cute orange cat\na photo of a red sports car\na bowl of Japanese ramen noodles\na snow-capped alpine mountain and lake\na photo of a golden retriever dog", 0.60],
+    ["English", os.path.join(IMG_DIR, "sports_car.jpg"), "a photo of a red sports car\na photo of a cute orange cat\na bowl of Japanese ramen\na snow mountain and lake\na commercial airplane", 0.60],
     ["English", os.path.join(IMG_DIR, "ramen.jpg"), "a bowl of Japanese ramen soup\na pepperoni pizza\na plate of sushi\na cup of iced coffee\na cute orange cat", 0.60],
     ["English", os.path.join(IMG_DIR, "mountain.jpg"), "snow-capped mountain and turquoise glacial lake\nsunny tropical beach with palm trees\nbusy downtown city skyline at night\nred sports car on a highway\na bowl of hot ramen", 0.60],
 ]
 
-VIDEO_EXAMPLES = [
-    ["English", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "aerial drone view of a snow mountain and glacial lake\nclose-up of cooking hot ramen noodles\na cute cat sitting near a sunlit window\na red sports car driving on a coastal road", 0.60],
+ZH_VIDEO_EXAMPLES = [
+    ["中文", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "雪山与冰川湖航拍风景\n热气腾腾的日式拉面特写\n一只坐在窗边的橘猫\n海滨公路上的红色跑车", 0.60],
     ["中文", os.path.join(VID_DIR, "orange_cat_window.mp4"), "一只坐在窗边的橘猫\n雪山冰川湖航拍\n热气腾腾的日式拉面\n城市街道交通", 0.60],
+    ["中文", os.path.join(VID_DIR, "ramen_closeup.mp4"), "热气腾腾的日式豚骨拉面特写\n一只可爱的橘猫肖像\n雪山倒映在冰川湖中\n日落海滨的红色跑车", 0.60],
+]
+
+EN_VIDEO_EXAMPLES = [
+    ["English", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "aerial drone view of a snow mountain and glacial lake\nclose-up of cooking hot ramen noodles\na cute cat sitting near a sunlit window\na red sports car driving on a coastal road", 0.60],
+    ["English", os.path.join(VID_DIR, "orange_cat_window.mp4"), "a cute orange cat sitting near a sunlit window\naerial drone view of a snow mountain lake\nsteaming bowl of Japanese ramen noodles\nbusy city street traffic", 0.60],
     ["English", os.path.join(VID_DIR, "ramen_closeup.mp4"), "steaming bowl of Japanese tonkotsu ramen food closeup\na cute orange tabby cat portrait\nsnow-capped mountain reflection in lake\na sleek red sports car at sunset", 0.60],
 ]
 
@@ -630,21 +658,24 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
             with gr.Row():
                 with gr.Column(scale=3):
                     i_img = gr.Image(type="pil", label="上传图片或点击下方预制案例", height=320)
-                    i_labels = gr.Textbox(lines=5, label="零样本候选标签（每行一个）", value=IMAGE_EXAMPLES[1][2])
+                    i_labels = gr.Textbox(lines=5, label="零样本候选标签（每行一个）", value=ZH_IMAGE_EXAMPLES[0][2])
                     i_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联阈值 (p_max)")
                     i_btn = gr.Button("🖼️ 图像分类", variant="primary")
                 with gr.Column(scale=2):
                     i_label_out = gr.Label(num_top_classes=6, label="零样本概率分布")
                     i_md_out = gr.Markdown()
 
-            gr.Examples(examples=[ex for ex in IMAGE_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, i_img, i_labels, i_esc], outputs=[i_label_out, i_md_out], fn=run_image_demo, cache_examples=False, label="内置高清图案例（橘猫 · 跑车 · 拉面 · 雪山）")
+            with gr.Group(visible=True) as zh_img_group:
+                gr.Examples(examples=[ex for ex in ZH_IMAGE_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, i_img, i_labels, i_esc], outputs=[i_label_out, i_md_out], fn=run_image_demo, cache_examples=False, label="🇨🇳 内置高清图案例（橘猫 · 跑车 · 拉面 · 雪山）")
+            with gr.Group(visible=False) as en_img_group:
+                gr.Examples(examples=[ex for ex in EN_IMAGE_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, i_img, i_labels, i_esc], outputs=[i_label_out, i_md_out], fn=run_image_demo, cache_examples=False, label="🌐 Image Presets (Cat · Sports Car · Ramen · Mountain)")
             i_btn.click(run_image_demo, [lang_sel, i_img, i_labels, i_esc], [i_label_out, i_md_out])
 
         with gr.Tab("🎬 视频 4 帧分类") as tab_vid:
             with gr.Row():
                 with gr.Column(scale=3):
                     v_vid = gr.Video(label="上传短视频 (.mp4 / .webm) 或点击下方预制案例", height=300)
-                    v_labels = gr.Textbox(lines=5, label="视频场景候选标签（每行一个）", value=VIDEO_EXAMPLES[1][2])
+                    v_labels = gr.Textbox(lines=5, label="视频场景候选标签（每行一个）", value=ZH_VIDEO_EXAMPLES[0][2])
                     v_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联阈值 (p_max)")
                     v_btn = gr.Button("🎬 4 帧视频分类", variant="primary")
                 with gr.Column(scale=2):
@@ -652,7 +683,10 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                     v_gallery = gr.Gallery(label="抽取的 4 帧关键帧", columns=4, height=140)
                     v_md_out = gr.Markdown()
 
-            gr.Examples(examples=[ex for ex in VIDEO_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, v_vid, v_labels, v_esc], outputs=[v_label_out, v_gallery, v_md_out], fn=run_video_demo, cache_examples=False, label="内置短视频案例")
+            with gr.Group(visible=True) as zh_vid_group:
+                gr.Examples(examples=[ex for ex in ZH_VIDEO_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, v_vid, v_labels, v_esc], outputs=[v_label_out, v_gallery, v_md_out], fn=run_video_demo, cache_examples=False, label="🇨🇳 内置短视频案例")
+            with gr.Group(visible=False) as en_vid_group:
+                gr.Examples(examples=[ex for ex in EN_VIDEO_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, v_vid, v_labels, v_esc], outputs=[v_label_out, v_gallery, v_md_out], fn=run_video_demo, cache_examples=False, label="🌐 Video Presets")
             v_btn.click(run_video_demo, [lang_sel, v_vid, v_labels, v_esc], [v_label_out, v_gallery, v_md_out])
 
         with gr.Tab("⚡ 批量并行 & 三档对比") as tab_batch:
@@ -663,7 +697,7 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                     b_btn = gr.Button("⚡ 运行并行批量推理", variant="primary")
                 with gr.Column(scale=3):
                     b_out = gr.Markdown()
-            b_btn.click(run_batch_demo, [tier_sel, b_ctx, b_esc], [b_out])
+            b_btn.click(run_batch_demo, [tier_sel, lang_sel, b_ctx, b_esc], [b_out])
             lineup_md = gr.Markdown(LINEUP_ZH)
 
     def switch_language(lang: str):
@@ -671,10 +705,10 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
             return (
                 gr.update(value=HEADER_EN),
                 gr.update(label="Model Tier (Text & Batch)"),
-                gr.update(label="📝 Text Decision"),
-                gr.update(label="🖼️ Image Zero-Shot"),
-                gr.update(label="🎬 Video 4-Frame"),
-                gr.update(label="⚡ Batch & 3-Tier Lineup"),
+                gr.Tab(label="📝 Text Decision"),
+                gr.Tab(label="🖼️ Image Zero-Shot"),
+                gr.Tab(label="🎬 Video 4-Frame"),
+                gr.Tab(label="⚡ Batch & 3-Tier Lineup"),
                 gr.update(label="Decision Primitive (Choice / Noul / Score)"),
                 gr.update(label="Input Prompt (Multilingual)", value=EN_TEXT_EXAMPLES[0][3]),
                 gr.update(label="Candidate Menu (one per line, Choice mode)", value=EN_TEXT_EXAMPLES[0][4]),
@@ -684,16 +718,20 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                 gr.update(visible=False),
                 gr.update(visible=True),
                 gr.update(label="Upload Image or Click a Preset Below"),
-                gr.update(label="Zero-Shot Labels (one per line)", value=IMAGE_EXAMPLES[0][2]),
+                gr.update(label="Zero-Shot Labels (one per line)", value=EN_IMAGE_EXAMPLES[0][2]),
                 gr.update(label="System-2 Escalation Threshold (p_max)"),
                 gr.update(value="🖼️ Classify Image"),
                 gr.update(label="Zero-Shot Probabilities"),
+                gr.update(visible=False),
+                gr.update(visible=True),
                 gr.update(label="Upload Short Video (.mp4 / .webm) or Click a Preset"),
-                gr.update(label="Video Scene Labels (one per line)", value=VIDEO_EXAMPLES[0][2]),
+                gr.update(label="Video Scene Labels (one per line)", value=EN_VIDEO_EXAMPLES[0][2]),
                 gr.update(label="System-2 Escalation Threshold (p_max)"),
                 gr.update(value="🎬 Classify Video (4-Frame)"),
                 gr.update(label="Video Probabilities"),
                 gr.update(label="4 Extracted Keyframes"),
+                gr.update(visible=False),
+                gr.update(visible=True),
                 gr.update(label="Shared Context (Encoded Once → 3 Parallel Decisions)", value="Q3 earnings beat Wall Street estimates by 14% after strong AI cloud demand, though European retail revenue remained flat."),
                 gr.update(label="System-2 Escalation Threshold (p_max)"),
                 gr.update(value="⚡ Run Parallel Batch"),
@@ -702,10 +740,10 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
         return (
             gr.update(value=HEADER_ZH),
             gr.update(label="模型档位（文本与批量推理）"),
-            gr.update(label="📝 文本决策"),
-            gr.update(label="🖼️ 图像零样本"),
-            gr.update(label="🎬 视频 4 帧分类"),
-            gr.update(label="⚡ 批量并行 & 三档对比"),
+            gr.Tab(label="📝 文本决策"),
+            gr.Tab(label="🖼️ 图像零样本"),
+            gr.Tab(label="🎬 视频 4 帧分类"),
+            gr.Tab(label="⚡ 批量并行 & 三档对比"),
             gr.update(label="决策原语（Choice 多选 / Noul 布尔 / Score 评分）"),
             gr.update(label="输入文本（支持多语言）", value=ZH_TEXT_EXAMPLES[0][3]),
             gr.update(label="候选标签菜单（每行一个，Choice 模式生效）", value=ZH_TEXT_EXAMPLES[0][4]),
@@ -715,16 +753,20 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
             gr.update(visible=True),
             gr.update(visible=False),
             gr.update(label="上传图片或点击下方预制案例"),
-            gr.update(label="零样本候选标签（每行一个）", value=IMAGE_EXAMPLES[1][2]),
+            gr.update(label="零样本候选标签（每行一个）", value=ZH_IMAGE_EXAMPLES[0][2]),
             gr.update(label="System-2 级联阈值 (p_max)"),
             gr.update(value="🖼️ 图像分类"),
             gr.update(label="零样本概率分布"),
+            gr.update(visible=True),
+            gr.update(visible=False),
             gr.update(label="上传短视频 (.mp4 / .webm) 或点击下方预制案例"),
-            gr.update(label="视频场景候选标签（每行一个）", value=VIDEO_EXAMPLES[1][2]),
+            gr.update(label="视频场景候选标签（每行一个）", value=ZH_VIDEO_EXAMPLES[0][2]),
             gr.update(label="System-2 级联阈值 (p_max)"),
             gr.update(value="🎬 4 帧视频分类"),
             gr.update(label="视频零样本概率分布"),
             gr.update(label="抽取的 4 帧关键帧"),
+            gr.update(visible=True),
+            gr.update(visible=False),
             gr.update(label="共享上下文（只编码一次 → 并行评估 3 个独立问题）", value="公司第三季度云服务营收同比增长 34.2%，毛利率创历史新高，但欧洲零售板块保持平稳。"),
             gr.update(label="System-2 级联阈值 (p_max)"),
             gr.update(value="⚡ 运行并行批量推理"),
@@ -737,8 +779,8 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
         outputs=[
             header_md, tier_sel, tab_text, tab_img, tab_vid, tab_batch,
             t_mode, t_prompt, t_labels, t_esc, t_btn, t_label_out, zh_ex_group, en_ex_group,
-            i_img, i_labels, i_esc, i_btn, i_label_out,
-            v_vid, v_labels, v_esc, v_btn, v_label_out, v_gallery,
+            i_img, i_labels, i_esc, i_btn, i_label_out, zh_img_group, en_img_group,
+            v_vid, v_labels, v_esc, v_btn, v_label_out, v_gallery, zh_vid_group, en_vid_group,
             b_ctx, b_esc, b_btn, lineup_md,
         ],
     )
