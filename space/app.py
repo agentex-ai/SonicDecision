@@ -66,6 +66,25 @@ def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     return e / np.sum(e, axis=axis, keepdims=True)
 
 
+def recommended_p_threshold(
+    k: int,
+    mode: str = "choice",
+    *,
+    base_k2: float = 0.60,
+    min_floor: float = 0.15,
+) -> float:
+    """Recommended p_max threshold for K candidates (Option B: directly shown on UI slider).
+
+    At base_k2=0.60 (R=1.50): K=2/Noul -> 0.60, K=3 -> 0.43, K=4 -> 0.33, K=5 -> 0.27, K>=10 -> 0.15.
+    """
+    base = float(np.clip(base_k2, 0.15, 0.95))
+    mode_norm = (mode or "choice").lower()
+    if mode_norm.startswith("noul") or k <= 2:
+        return round(base, 2)
+    odds = base / max(1.0 - base, 1e-6)
+    return round(float(max(min_floor, min(base, odds / (odds + k - 1.0)))), 2)
+
+
 def evaluate_escalation(
     probs: np.ndarray,
     *,
@@ -75,17 +94,16 @@ def evaluate_escalation(
     mode: str = "choice",
     adaptive: bool = True,
     min_floor: float = 0.15,
+    scale_from_base: bool = False,
 ) -> Dict[str, object]:
     """Cardinality-aware System-2 escalation policy.
 
-    - K=2 / Noul (binary gates): exact p_max >= base_thr (default 0.60).
-    - K>=3 Choice / Vision / Video (when adaptive=True):
-        1) Equal-odds floor: eff_p_thr = max(min_floor, R / (R + K - 1)), R = base / (1 - base)
-        2) Scale-invariant pairwise dominance: p12 = p1 / (p1 + p2) >= pair_thr
-           (pair_thr = base - 0.02 for Nano/Pro non-expert zeroshot when base >= 0.55; else base)
-    - K>=3 Score (ordinal rating, when adaptive=True):
-        Fast-path passes if either the multi-choice rule passes OR top-2 levels are adjacent
-        (|i1 - i2| == 1) with combined mass p1 + p2 >= 2R / (2R + K - 2).
+    - When scale_from_base=False (Option B UI default): `base_thr` IS the exact p_max threshold
+      shown on the slider (e.g., 0.27 for K=5, 0.33 for K=4, 0.43 for K=3, 0.60 for K=2/Noul).
+      When adaptive=True and K>=3, we additionally verify pairwise dominance p12 = p1/(p1+p2)
+      derived monotonically from the slider, and for Score allow adjacent top-2 concentration.
+    - When scale_from_base=True (Batch mode sharing one K=2 base slider across mixed K):
+      first scales `base_thr` to eff_p_thr = max(min_floor, R/(R+K-1)).
     """
     k = int(len(probs))
     order = np.argsort(-probs)
@@ -97,15 +115,14 @@ def evaluate_escalation(
     p12 = conf / max(conf + second, 1e-9)
     ratio12 = conf / max(second, 1e-9)
 
-    base = float(np.clip(base_thr, 0.05, 0.99))
-    odds = base / max(1.0 - base, 1e-6)
+    thr_in = float(np.clip(base_thr, 0.05, 0.99))
     mode_norm = (mode or "choice").lower()
     is_noul = mode_norm.startswith("noul")
     is_score = mode_norm.startswith("score")
 
     if (not adaptive) or k <= 2 or is_noul:
-        eff_p_thr = base
-        pair_thr = base
+        eff_p_thr = thr_in
+        pair_thr = thr_in
         adj_thr: Optional[float] = None
         top2_adj = False
         adj_mass = 0.0
@@ -113,17 +130,30 @@ def evaluate_escalation(
         reason = "low_confidence" if needs_esc else None
         policy_tag = "fixed" if not adaptive else "binary"
     else:
-        eff_p_thr = max(min_floor, min(base, odds / (odds + k - 1.0)))
+        if scale_from_base:
+            implied_base = thr_in
+            odds = implied_base / max(1.0 - implied_base, 1e-6)
+            eff_p_thr = max(min_floor, min(implied_base, odds / (odds + k - 1.0)))
+        else:
+            eff_p_thr = thr_in
+            default_unclamped = 1.5 / (1.5 + max(k - 1, 1))
+            if default_unclamped < min_floor and eff_p_thr <= min_floor + 1e-6:
+                implied_base = float(np.clip(0.60 * (eff_p_thr / min_floor), 0.50, 0.95))
+            else:
+                imp_odds = (eff_p_thr * max(k - 1, 1)) / max(1.0 - eff_p_thr, 1e-6)
+                implied_base = float(np.clip(imp_odds / (1.0 + imp_odds), 0.50, 0.95))
+            odds = implied_base / max(1.0 - implied_base, 1e-6)
+
         route_str = str(route)
         is_multimodal_zs = route_str.startswith(("vision:", "video:"))
         is_compact_zs = (tier in ("Nano", "Pro")) and (not route_str.startswith("expert:"))
-        if is_multimodal_zs and is_compact_zs and base >= 0.55:
+        if is_multimodal_zs and is_compact_zs:
             # Open-vocab cross-lingual vision/video bridge on Nano/Pro has tighter cosine margins than Ultra
-            pair_thr = max(0.52, base - 0.07)
-        elif is_compact_zs and base >= 0.55:
-            pair_thr = max(0.50, base - 0.02)
+            pair_thr = max(0.50, implied_base - 0.07)
+        elif is_compact_zs:
+            pair_thr = max(0.50, implied_base - 0.02)
         else:
-            pair_thr = base
+            pair_thr = implied_base
 
         if is_score:
             top2_adj = abs(best_idx - second_idx) == 1
@@ -164,7 +194,7 @@ def evaluate_escalation(
         "ratio12": ratio12,
         "needs_escalation": needs_esc,
         "escalation_reason": reason,
-        "escalation_threshold": base,
+        "escalation_threshold": thr_in,
         "effective_p_threshold": eff_p_thr,
         "pair_threshold": pair_thr,
         "adj_threshold": adj_thr,
@@ -414,6 +444,7 @@ class SonicDecisionEngine:
         mode: str = "choice",
         adaptive_threshold: bool = True,
         route_override: Optional[str] = None,
+        scale_from_base: bool = False,
     ) -> Dict[str, object]:
         t_eff = self.effective_tau if tau is None else tau
         ce = self.encode_labels_cached(labels)
@@ -456,6 +487,7 @@ class SonicDecisionEngine:
             route=route,
             mode=mode,
             adaptive=adaptive_threshold,
+            scale_from_base=scale_from_base,
         )
         best_idx = int(esc["best_idx"])
         return {
@@ -763,6 +795,7 @@ def run_batch_demo(tier: str, lang: str, context: str, esc_thr: float, adaptive_
             escalation_threshold=float(esc_thr),
             mode=qmode,
             adaptive_threshold=bool(adaptive_thr),
+            scale_from_base=True,
         )
         flag = "⚠️ S2" if r["needs_escalation"] else "✅ S1"
         thr_note = (
@@ -792,49 +825,49 @@ IMG_DIR = os.path.join(BASE_DIR, "examples", "images")
 VID_DIR = os.path.join(BASE_DIR, "examples", "videos")
 
 ZH_TEXT_EXAMPLES = [
-    ["Nano", "中文", "Choice", "帮我定一个明天早上七点半的闹钟，并提醒我带雨伞。", "播放音乐 (play_music)\n查询天气 (weather_query)\n设置闹钟 (alarm_set)\n发送邮件 (email_send)\n日程安排 (calendar_set)", 0.60, True],
-    ["Nano", "中文", "Choice", "国产开源大模型在端侧推理框架上实现 4-bit 量化突破，单卡吞吐提升至每秒 3500 次查询。", "国际时政\n体育赛事\n商业财经\n前沿科技", 0.60, True],
-    ["Nano", "中文", "Choice", "我刚才在超市刷储蓄卡两次都被拒付了，但是卡里余额明明是够的。", "刷卡消费未识别\n银行卡支付被拒\n挂失或盗刷卡片\n查询外币汇率\n申请交易退款", 0.60, True],
-    ["Nano", "中文", "Choice", "公司第三季度云服务营收同比增长 34.2%，毛利率创历史新高，经营性现金流大幅转正。", "利好 / 积极\n中性 / 持平\n利空 / 消极", 0.60, True],
-    ["Nano", "中文", "Score", "这家酒店服务无微不至，房间干净宽敞，景观绝美，强烈推荐！", "1 - 极差\n2 - 较差\n3 - 中性\n4 - 良好\n5 - 极佳", 0.60, True],
+    ["Nano", "中文", "Choice", "帮我定一个明天早上七点半的闹钟，并提醒我带雨伞。", "播放音乐 (play_music)\n查询天气 (weather_query)\n设置闹钟 (alarm_set)\n发送邮件 (email_send)\n日程安排 (calendar_set)", 0.27, True],
+    ["Nano", "中文", "Choice", "国产开源大模型在端侧推理框架上实现 4-bit 量化突破，单卡吞吐提升至每秒 3500 次查询。", "国际时政\n体育赛事\n商业财经\n前沿科技", 0.33, True],
+    ["Nano", "中文", "Choice", "我刚才在超市刷储蓄卡两次都被拒付了，但是卡里余额明明是够的。", "刷卡消费未识别\n银行卡支付被拒\n挂失或盗刷卡片\n查询外币汇率\n申请交易退款", 0.27, True],
+    ["Nano", "中文", "Choice", "公司第三季度云服务营收同比增长 34.2%，毛利率创历史新高，经营性现金流大幅转正。", "利好 / 积极\n中性 / 持平\n利空 / 消极", 0.43, True],
+    ["Nano", "中文", "Score", "这家酒店服务无微不至，房间干净宽敞，景观绝美，强烈推荐！", "1 - 极差\n2 - 较差\n3 - 中性\n4 - 良好\n5 - 极佳", 0.27, True],
     ["Nano", "中文", "Noul", "参考资料：埃菲尔铁塔位于法国巴黎战神广场，于 1889 年为世界博览会建成。\n待核验陈述：埃菲尔铁塔于 1925 年在英国伦敦建成。", "True\nFalse", 0.60, True],
     ["Nano", "中文", "Choice", "奖杯放不进手提箱里，因为它太大了。请问这里的“它”指的是什么？", "奖杯\n手提箱", 0.60, True],
 ]
 
 EN_TEXT_EXAMPLES = [
-    ["Nano", "English", "Choice", "NVIDIA unveiled its next-generation Blackwell Ultra GPU architecture with 288 GB of HBM3e memory for AI inference clusters.", "World\nSports\nBusiness\nSci/Tech", 0.60, True],
-    ["Nano", "English", "Choice", "My contactless debit card was declined twice at the supermarket even though my checking balance is sufficient.", "card_payment_not_recognised\ndeclined_card_payment\nlost_or_stolen_card\nexchange_rate\nrequest_refund", 0.60, True],
-    ["Nano", "English", "Choice", "Set an alarm for 7:30 AM tomorrow and remind me to bring an umbrella.", "play_music\nweather_query\nalarm_set\nemail_send\ncalendar_set", 0.60, True],
-    ["Nano", "English", "Choice", "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.", "Positive\nNeutral\nNegative", 0.60, True],
-    ["Nano", "English", "Score", "Outstanding product! Exceeded all expectations, super fast delivery and flawless quality.", "1 - Very Poor\n2 - Poor\n3 - Neutral\n4 - Good\n5 - Excellent", 0.60, True],
+    ["Nano", "English", "Choice", "Set an alarm for 7:30 AM tomorrow and remind me to bring an umbrella.", "Play music (play_music)\nCheck weather (weather_query)\nSet an alarm (alarm_set)\nSend email (email_send)\nSchedule calendar (calendar_set)", 0.27, True],
+    ["Nano", "English", "Choice", "Researchers achieved a breakthrough in 4-bit neural network quantization, accelerating edge AI inference to 3,500 queries per second on a single GPU.", "World News\nSports\nBusiness & Finance\nScience & Technology", 0.33, True],
+    ["Nano", "English", "Choice", "My debit card payment was declined twice at the grocery store even though I have enough money in my account.", "Card payment declined (declined_card_payment)\nLost or stolen card (lost_or_stolen_card)\nCurrency exchange rate (exchange_rate)\nRequest a refund (request_refund)\nActivate new card (activate_my_card)", 0.27, True],
+    ["Nano", "English", "Choice", "Operating profit rose 18.4% year-over-year to EUR 42.6 million as cloud subscription margins expanded.", "Positive\nNeutral\nNegative", 0.43, True],
+    ["Nano", "English", "Score", "Outstanding product! Exceeded all expectations, super fast delivery and flawless quality.", "1 - Very Poor\n2 - Poor\n3 - Neutral\n4 - Good\n5 - Excellent", 0.27, True],
     ["Nano", "English", "Noul", "Context: The Eiffel Tower in Paris was completed in 1889.\nClaim: The Eiffel Tower was built in 1925 in London.", "True\nFalse", 0.60, True],
     ["Nano", "English", "Choice", "The trophy doesn't fit into the brown suitcase because it is too large. What does 'it' refer to?", "The trophy\nThe brown suitcase", 0.60, True],
 ]
 
 ZH_IMAGE_EXAMPLES = [
-    ["中文", os.path.join(IMG_DIR, "cat.jpg"), "一只可爱的橘猫\n一辆红色跑车\n一碗日式拉面\n雪山与冰川湖\n一只金毛犬", 0.60, True],
-    ["中文", os.path.join(IMG_DIR, "sports_car.jpg"), "一辆红色跑车\n一只橘猫\n一碗拉面\n雪山与湖泊\n一架民航客机", 0.60, True],
-    ["中文", os.path.join(IMG_DIR, "ramen.jpg"), "一碗日式豚骨拉面\n一份意式披萨\n一盘寿司\n一杯冰咖啡\n一只橘猫", 0.60, True],
-    ["中文", os.path.join(IMG_DIR, "mountain.jpg"), "雪山与冰川湖风景\n阳光热带海滩\n繁华城市夜景\n公路红色跑车\n一碗热拉面", 0.60, True],
+    ["中文", os.path.join(IMG_DIR, "cat.jpg"), "一只可爱的橘猫\n一辆红色跑车\n一碗日式拉面\n雪山与冰川湖\n一只金毛犬", 0.27, True],
+    ["中文", os.path.join(IMG_DIR, "sports_car.jpg"), "一辆红色跑车\n一只橘猫\n一碗拉面\n雪山与湖泊\n一架民航客机", 0.27, True],
+    ["中文", os.path.join(IMG_DIR, "ramen.jpg"), "一碗日式豚骨拉面\n一份意式披萨\n一盘寿司\n一杯冰咖啡\n一只橘猫", 0.27, True],
+    ["中文", os.path.join(IMG_DIR, "mountain.jpg"), "雪山与冰川湖风景\n阳光热带海滩\n繁华城市夜景\n公路红色跑车\n一碗热拉面", 0.27, True],
 ]
 
 EN_IMAGE_EXAMPLES = [
-    ["English", os.path.join(IMG_DIR, "cat.jpg"), "a photo of a cute orange cat\na photo of a red sports car\na bowl of Japanese ramen noodles\na snow-capped alpine mountain and lake\na photo of a golden retriever dog", 0.60, True],
-    ["English", os.path.join(IMG_DIR, "sports_car.jpg"), "a photo of a red sports car\na photo of a cute orange cat\na bowl of Japanese ramen\na snow mountain and lake\na commercial airplane", 0.60, True],
-    ["English", os.path.join(IMG_DIR, "ramen.jpg"), "a bowl of Japanese ramen soup\na pepperoni pizza\na plate of sushi\na cup of iced coffee\na cute orange cat", 0.60, True],
-    ["English", os.path.join(IMG_DIR, "mountain.jpg"), "snow-capped mountain and turquoise glacial lake\nsunny tropical beach with palm trees\nbusy downtown city skyline at night\nred sports car on a highway\na bowl of hot ramen", 0.60, True],
+    ["English", os.path.join(IMG_DIR, "cat.jpg"), "a photo of a cute orange cat\na photo of a red sports car\na bowl of Japanese ramen noodles\na snow-capped alpine mountain and lake\na photo of a golden retriever dog", 0.27, True],
+    ["English", os.path.join(IMG_DIR, "sports_car.jpg"), "a photo of a red sports car\na photo of a cute orange cat\na bowl of Japanese ramen\na snow mountain and lake\na commercial airplane", 0.27, True],
+    ["English", os.path.join(IMG_DIR, "ramen.jpg"), "a bowl of Japanese ramen soup\na pepperoni pizza\na plate of sushi\na cup of iced coffee\na cute orange cat", 0.27, True],
+    ["English", os.path.join(IMG_DIR, "mountain.jpg"), "snow-capped mountain and turquoise glacial lake\nsunny tropical beach with palm trees\nbusy downtown city skyline at night\nred sports car on a highway\na bowl of hot ramen", 0.27, True],
 ]
 
 ZH_VIDEO_EXAMPLES = [
-    ["中文", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "雪山与冰川湖航拍风景\n热气腾腾的日式拉面特写\n一只坐在窗边的橘猫\n海滨公路上的红色跑车", 0.60, True],
-    ["中文", os.path.join(VID_DIR, "orange_cat_window.mp4"), "一只坐在窗边的橘猫\n雪山冰川湖航拍\n热气腾腾的日式拉面\n城市街道交通", 0.60, True],
-    ["中文", os.path.join(VID_DIR, "ramen_closeup.mp4"), "热气腾腾的日式豚骨拉面特写\n一只可爱的橘猫肖像\n雪山倒映在冰川湖中\n日落海滨的红色跑车", 0.60, True],
+    ["中文", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "雪山与冰川湖航拍风景\n热气腾腾的日式拉面特写\n一只坐在窗边的橘猫\n海滨公路上的红色跑车", 0.33, True],
+    ["中文", os.path.join(VID_DIR, "orange_cat_window.mp4"), "一只坐在窗边的橘猫\n雪山冰川湖航拍\n热气腾腾的日式拉面\n城市街道交通", 0.33, True],
+    ["中文", os.path.join(VID_DIR, "ramen_closeup.mp4"), "热气腾腾的日式豚骨拉面特写\n一只可爱的橘猫肖像\n雪山倒映在冰川湖中\n日落海滨的红色跑车", 0.33, True],
 ]
 
 EN_VIDEO_EXAMPLES = [
-    ["English", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "aerial drone view of a snow mountain and glacial lake\nclose-up of cooking hot ramen noodles\na cute cat sitting near a sunlit window\na red sports car driving on a coastal road", 0.60, True],
-    ["English", os.path.join(VID_DIR, "orange_cat_window.mp4"), "a cute orange cat sitting near a sunlit window\naerial drone view of a snow mountain lake\nsteaming bowl of Japanese ramen noodles\nbusy city street traffic", 0.60, True],
-    ["English", os.path.join(VID_DIR, "ramen_closeup.mp4"), "steaming bowl of Japanese tonkotsu ramen food closeup\na cute orange tabby cat portrait\nsnow-capped mountain reflection in lake\na sleek red sports car at sunset", 0.60, True],
+    ["English", os.path.join(VID_DIR, "alpine_lake_drone.mp4"), "aerial drone view of a snow mountain and glacial lake\nclose-up of cooking hot ramen noodles\na cute cat sitting near a sunlit window\na red sports car driving on a coastal road", 0.33, True],
+    ["English", os.path.join(VID_DIR, "orange_cat_window.mp4"), "a cute orange cat sitting near a sunlit window\naerial drone view of a snow mountain lake\nsteaming bowl of Japanese ramen noodles\nbusy city street traffic", 0.33, True],
+    ["English", os.path.join(VID_DIR, "ramen_closeup.mp4"), "steaming bowl of Japanese tonkotsu ramen food closeup\na cute orange tabby cat portrait\nsnow-capped mountain reflection in lake\na sleek red sports car at sunset", 0.33, True],
 ]
 
 HEADER_ZH = """
@@ -899,8 +932,8 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                     t_mode = gr.Radio(["Choice", "Noul", "Score"], value="Choice", label="决策原语（Choice 多选 / Noul 布尔 / Score 评分）")
                     t_prompt = gr.Textbox(lines=3, label="输入文本（支持多语言）", value=ZH_TEXT_EXAMPLES[0][3])
                     t_labels = gr.Textbox(lines=5, label="候选标签菜单（每行一个，Choice 模式生效）", value=ZH_TEXT_EXAMPLES[0][4])
-                    t_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联基准阈值（K=2 / 对错基准）")
-                    t_adapt = gr.Checkbox(value=True, label="启用 K-自适应阈值（K=2 保持基准，多选 K≥3 与 Score 自动缩放并校验 Top-1/Top-2 胜率）")
+                    t_esc = gr.Slider(0.15, 0.95, value=0.27, step=0.01, label="System-2 放行阈值 (p_max，随选项数 K 自动推荐)")
+                    t_adapt = gr.Checkbox(value=True, label="按选项数 K 自动调节阈值并校验 Top-1/Top-2 相对胜率（K=2 / 对错自动切回 0.60）")
                     t_btn = gr.Button("⚡ 运行决策", variant="primary")
                 with gr.Column(scale=2):
                     t_label_out = gr.Label(num_top_classes=6, label="校准概率分布")
@@ -917,8 +950,8 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                 with gr.Column(scale=3):
                     i_img = gr.Image(type="pil", label="上传图片或点击下方预制案例", height=320)
                     i_labels = gr.Textbox(lines=5, label="零样本候选标签（每行一个）", value=ZH_IMAGE_EXAMPLES[0][2])
-                    i_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联基准阈值（K=2 基准）")
-                    i_adapt = gr.Checkbox(value=True, label="启用 K-自适应阈值（多标签自动缩放并校验 Top-1/Top-2 胜率）")
+                    i_esc = gr.Slider(0.15, 0.95, value=0.27, step=0.01, label="System-2 放行阈值 (p_max，随标签数 K 自动推荐)")
+                    i_adapt = gr.Checkbox(value=True, label="按标签数 K 自动调节阈值并校验 Top-1/Top-2 相对胜率")
                     i_btn = gr.Button("🖼️ 图像分类", variant="primary")
                 with gr.Column(scale=2):
                     i_label_out = gr.Label(num_top_classes=6, label="零样本概率分布")
@@ -935,8 +968,8 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                 with gr.Column(scale=3):
                     v_vid = gr.Video(label="上传短视频 (.mp4 / .webm) 或点击下方预制案例", height=300)
                     v_labels = gr.Textbox(lines=5, label="视频场景候选标签（每行一个）", value=ZH_VIDEO_EXAMPLES[0][2])
-                    v_esc = gr.Slider(0.30, 0.95, value=0.60, step=0.05, label="System-2 级联基准阈值（K=2 基准）")
-                    v_adapt = gr.Checkbox(value=True, label="启用 K-自适应阈值（多标签自动缩放并校验 Top-1/Top-2 胜率）")
+                    v_esc = gr.Slider(0.15, 0.95, value=0.33, step=0.01, label="System-2 放行阈值 (p_max，随标签数 K 自动推荐)")
+                    v_adapt = gr.Checkbox(value=True, label="按标签数 K 自动调节阈值并校验 Top-1/Top-2 相对胜率")
                     v_btn = gr.Button("🎬 4 帧视频分类", variant="primary")
                 with gr.Column(scale=2):
                     v_label_out = gr.Label(num_top_classes=6, label="视频零样本概率分布")
@@ -961,6 +994,31 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
             b_btn.click(run_batch_demo, [tier_sel, lang_sel, b_ctx, b_esc, b_adapt], [b_out])
             lineup_md = gr.Markdown(LINEUP_ZH)
 
+    def _auto_text_thr(mode: str, labels_text: str, adaptive: bool):
+        if not adaptive:
+            return gr.update()
+        if mode.startswith("Noul"):
+            k = 2
+        elif mode.startswith("Score"):
+            k = 5
+        else:
+            k = max(len(parse_labels(labels_text or "")), 2)
+        return gr.update(value=recommended_p_threshold(k, mode))
+
+    def _auto_menu_thr(labels_text: str, adaptive: bool):
+        if not adaptive:
+            return gr.update()
+        k = max(len(parse_labels(labels_text or "")), 2)
+        return gr.update(value=recommended_p_threshold(k, "choice"))
+
+    t_mode.change(_auto_text_thr, [t_mode, t_labels, t_adapt], [t_esc])
+    t_labels.change(_auto_text_thr, [t_mode, t_labels, t_adapt], [t_esc])
+    t_adapt.change(_auto_text_thr, [t_mode, t_labels, t_adapt], [t_esc])
+    i_labels.change(_auto_menu_thr, [i_labels, i_adapt], [i_esc])
+    i_adapt.change(_auto_menu_thr, [i_labels, i_adapt], [i_esc])
+    v_labels.change(_auto_menu_thr, [v_labels, v_adapt], [v_esc])
+    v_adapt.change(_auto_menu_thr, [v_labels, v_adapt], [v_esc])
+
     def switch_language(lang: str):
         if lang == "English":
             return (
@@ -970,27 +1028,27 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                 gr.Tab(label="🖼️ Image Zero-Shot"),
                 gr.Tab(label="🎬 Video 4-Frame"),
                 gr.Tab(label="⚡ Batch & 3-Tier Lineup"),
-                gr.update(label="Decision Primitive (Choice / Noul / Score)"),
+                gr.update(label="Decision Primitive (Choice / Noul / Score)", value="Choice"),
                 gr.update(label="Input Prompt (Multilingual)", value=EN_TEXT_EXAMPLES[0][3]),
                 gr.update(label="Candidate Menu (one per line, Choice mode)", value=EN_TEXT_EXAMPLES[0][4]),
-                gr.update(label="System-2 Base Threshold (K=2 / Noul Base)"),
-                gr.update(label="Enable K-Adaptive Threshold (keeps K=2 strict; auto-scales K≥3 & Score with pairwise p12)"),
+                gr.update(label="System-2 Threshold (p_max, auto-adjusted by option count K)", value=EN_TEXT_EXAMPLES[0][5]),
+                gr.update(label="Auto-adjust threshold by K & check pairwise p12 (K=2 / Noul auto-resets to 0.60)"),
                 gr.update(value="⚡ Run Decision"),
                 gr.update(label="Calibrated Probabilities"),
                 gr.update(visible=False),
                 gr.update(visible=True),
                 gr.update(label="Upload Image or Click a Preset Below"),
                 gr.update(label="Zero-Shot Labels (one per line)", value=EN_IMAGE_EXAMPLES[0][2]),
-                gr.update(label="System-2 Base Threshold (K=2 Base)"),
-                gr.update(label="Enable K-Adaptive Threshold (auto-scales for K≥3 with pairwise p12)"),
+                gr.update(label="System-2 Threshold (p_max, auto-adjusted by label count K)", value=EN_IMAGE_EXAMPLES[0][3]),
+                gr.update(label="Auto-adjust threshold by K & check pairwise p12"),
                 gr.update(value="🖼️ Classify Image"),
                 gr.update(label="Zero-Shot Probabilities"),
                 gr.update(visible=False),
                 gr.update(visible=True),
                 gr.update(label="Upload Short Video (.mp4 / .webm) or Click a Preset"),
                 gr.update(label="Video Scene Labels (one per line)", value=EN_VIDEO_EXAMPLES[0][2]),
-                gr.update(label="System-2 Base Threshold (K=2 Base)"),
-                gr.update(label="Enable K-Adaptive Threshold (auto-scales for K≥3 with pairwise p12)"),
+                gr.update(label="System-2 Threshold (p_max, auto-adjusted by label count K)", value=EN_VIDEO_EXAMPLES[0][3]),
+                gr.update(label="Auto-adjust threshold by K & check pairwise p12"),
                 gr.update(value="🎬 Classify Video (4-Frame)"),
                 gr.update(label="Video Probabilities"),
                 gr.update(label="4 Extracted Keyframes"),
@@ -1009,27 +1067,27 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
             gr.Tab(label="🖼️ 图像零样本"),
             gr.Tab(label="🎬 视频 4 帧分类"),
             gr.Tab(label="⚡ 批量并行 & 三档对比"),
-            gr.update(label="决策原语（Choice 多选 / Noul 布尔 / Score 评分）"),
+            gr.update(label="决策原语（Choice 多选 / Noul 布尔 / Score 评分）", value="Choice"),
             gr.update(label="输入文本（支持多语言）", value=ZH_TEXT_EXAMPLES[0][3]),
             gr.update(label="候选标签菜单（每行一个，Choice 模式生效）", value=ZH_TEXT_EXAMPLES[0][4]),
-            gr.update(label="System-2 级联基准阈值（K=2 / 对错基准）"),
-            gr.update(label="启用 K-自适应阈值（K=2 保持基准，多选 K≥3 与 Score 自动缩放并校验 Top-1/Top-2 胜率）"),
+            gr.update(label="System-2 放行阈值 (p_max，随选项数 K 自动推荐)", value=ZH_TEXT_EXAMPLES[0][5]),
+            gr.update(label="按选项数 K 自动调节阈值并校验 Top-1/Top-2 相对胜率（K=2 / 对错自动切回 0.60）"),
             gr.update(value="⚡ 运行决策"),
             gr.update(label="校准概率分布"),
             gr.update(visible=True),
             gr.update(visible=False),
             gr.update(label="上传图片或点击下方预制案例"),
             gr.update(label="零样本候选标签（每行一个）", value=ZH_IMAGE_EXAMPLES[0][2]),
-            gr.update(label="System-2 级联基准阈值（K=2 基准）"),
-            gr.update(label="启用 K-自适应阈值（多标签自动缩放并校验 Top-1/Top-2 胜率）"),
+            gr.update(label="System-2 放行阈值 (p_max，随标签数 K 自动推荐)", value=ZH_IMAGE_EXAMPLES[0][3]),
+            gr.update(label="按标签数 K 自动调节阈值并校验 Top-1/Top-2 相对胜率"),
             gr.update(value="🖼️ 图像分类"),
             gr.update(label="零样本概率分布"),
             gr.update(visible=True),
             gr.update(visible=False),
             gr.update(label="上传短视频 (.mp4 / .webm) 或点击下方预制案例"),
             gr.update(label="视频场景候选标签（每行一个）", value=ZH_VIDEO_EXAMPLES[0][2]),
-            gr.update(label="System-2 级联基准阈值（K=2 基准）"),
-            gr.update(label="启用 K-自适应阈值（多标签自动缩放并校验 Top-1/Top-2 胜率）"),
+            gr.update(label="System-2 放行阈值 (p_max，随标签数 K 自动推荐)", value=ZH_VIDEO_EXAMPLES[0][3]),
+            gr.update(label="按标签数 K 自动调节阈值并校验 Top-1/Top-2 相对胜率"),
             gr.update(value="🎬 4 帧视频分类"),
             gr.update(label="视频零样本概率分布"),
             gr.update(label="抽取的 4 帧关键帧"),
