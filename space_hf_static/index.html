@@ -142,7 +142,7 @@
     <header>
       <div>
         <h1 id="titleEl">⚡ SonicDecision — Browser ONNX Demo</h1>
-        <div class="sub" id="subEl">100% Client-Side <code>onnxruntime-web</code> (WASM SIMD) · Multilingual System-1 Decision Router</div>
+        <div class="sub" id="subEl">100% Client-Side <code>onnxruntime-web</code> (WebGPU / WASM SIMD) · Multilingual System-1 Decision Router</div>
       </div>
       <div class="badges">
         <div class="lang-switch" aria-label="Language switch">
@@ -165,8 +165,8 @@
       </div>
       <div class="controls">
         <select id="epSel" title="Execution Backend">
-          <option value="wasm" selected>🧩 WASM SIMD (100% Accurate Default)</option>
-          <option value="webgpu">⚡ WebGPU (Experimental)</option>
+          <option value="webgpu" selected>⚡ WebGPU (Default)</option>
+          <option value="wasm">🧩 WASM SIMD (CPU Fallback)</option>
         </select>
         <select id="tierSel"></select>
         <button id="loadBtn" class="primary">⚡ Load Model</button>
@@ -244,9 +244,13 @@
     const I18N = {
       en: {
         title: "⚡ SonicDecision — Browser ONNX Demo",
-        sub: "100% Client-Side <code>onnxruntime-web</code> (WASM SIMD) · Multilingual System-1 Decision Router",
+        sub: "100% Client-Side <code>onnxruntime-web</code> (WebGPU / WASM SIMD) · Multilingual System-1 Decision Router",
         studioBadge: "🎬 Image/Video Studio",
-        idleStatus: "Select a tier and click <b>Load Model</b> to run live inference locally in your browser (100% client-side WASM).",
+        idleStatus: "Select a tier and click <b>Load Model</b> to run live inference locally in your browser (WebGPU default with automatic WASM fallback).",
+        eps: [
+          ["webgpu", "⚡ WebGPU (Default GPU)"],
+          ["wasm", "🧩 WASM SIMD (CPU Fallback)"]
+        ],
         loadBtn: "⚡ Load Model",
         runBtn: "⚡ Run Decision",
         tabText: "📝 Text Decision",
@@ -336,9 +340,13 @@
       },
       zh: {
         title: "⚡ SonicDecision — 浏览器本地实时体验",
-        sub: "100% 浏览器本地 <code>onnxruntime-web</code>（WASM SIMD，跨端零兼容问题）· 多语言 System-1 决策路由",
+        sub: "100% 浏览器本地 <code>onnxruntime-web</code>（默认 WebGPU 加速 · 自动回退 WASM SIMD）· 多语言 System-1 决策路由",
         studioBadge: "🎬 图像/视频创空间",
-        idleStatus: "选择模型档位并点击 <b>加载模型</b>，即可在本地浏览器（WASM）实时运行推理，无需任何服务器。",
+        idleStatus: "选择模型档位并点击 <b>加载模型</b>，即可在本地浏览器（默认 WebGPU，不支持时自动回退 WASM）实时运行推理，无需任何服务器。",
+        eps: [
+          ["webgpu", "⚡ WebGPU（默认 GPU 加速）"],
+          ["wasm", "🧩 WASM SIMD（CPU 回退）"]
+        ],
         loadBtn: "⚡ 加载模型",
         runBtn: "⚡ 运行决策",
         tabText: "📝 文本决策",
@@ -429,16 +437,14 @@
     };
 
     const epSel = document.getElementById("epSel");
-    if (!HAS_WEBGPU) {
-      epSel.value = "wasm";
-    }
+    epSel.value = HAS_WEBGPU ? "webgpu" : "wasm";
 
     let curLang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
 
     const state = {
       ready: false,
       tier: "nano",
-      provider: "wasm",
+      provider: HAS_WEBGPU ? "webgpu" : "wasm",
       tokenizer: null,
       bbSess: null,
       headsSess: null,
@@ -485,6 +491,10 @@
       document.getElementById("mediaTitle").textContent = t.mediaTitle;
       document.getElementById("mediaDesc").innerHTML = t.mediaDesc;
       document.getElementById("mediaCta").textContent = t.mediaCta;
+
+      const prevEp = epSel.value || (HAS_WEBGPU ? "webgpu" : "wasm");
+      epSel.innerHTML = t.eps.map(([v, lbl]) => `<option value="${v}">${lbl}</option>`).join("");
+      epSel.value = HAS_WEBGPU ? prevEp : "wasm";
 
       const prevTier = document.getElementById("tierSel").value || "nano";
       document.getElementById("tierSel").innerHTML = t.tiers.map(([v, lbl]) => `<option value="${v}">${lbl}</option>`).join("");
@@ -631,8 +641,16 @@
         policyTag = !adaptive ? "fixed" : "binary";
       } else {
         effPThr = Math.max(minFloor, Math.min(base, odds / (odds + k - 1)));
-        const isCompactZs = (tier === "nano" || tier === "pro") && !String(route).startsWith("expert:");
-        pairThr = (isCompactZs && base >= 0.55) ? Math.max(0.50, base - 0.02) : base;
+        const routeStr = String(route);
+        const isMultimodalZs = routeStr.startsWith("vision:") || routeStr.startsWith("video:");
+        const isCompactZs = (tier === "nano" || tier === "pro") && !routeStr.startsWith("expert:");
+        if (isMultimodalZs && isCompactZs && base >= 0.55) {
+          pairThr = Math.max(0.52, base - 0.07);
+        } else if (isCompactZs && base >= 0.55) {
+          pairThr = Math.max(0.50, base - 0.02);
+        } else {
+          pairThr = base;
+        }
 
         if (isScore) {
           top2Adj = Math.abs(bestIdx - secondIdx) === 1;
@@ -724,7 +742,7 @@
         extraRow = `<tr><td>${m[7]}</td><td><b>${exp.toFixed(2)} / 5.00</b></td></tr>`;
       }
       const decisionDisplay = ev.needsEsc
-        ? (isZh ? `⚠️ 交由 System-2（System-1 弃权）` : `⚠️ Deferred to System-2 (Abstained)`)
+        ? (isZh ? `⚠️ 建议交由 System-2 复核（S1 参考：<b>${res.labels[ev.bestIdx]}</b>）` : `⚠️ Escalate to System-2 (S1 Guess: <b>${res.labels[ev.bestIdx]}</b>)`)
         : `<b>${res.labels[ev.bestIdx]}</b>`;
       document.getElementById("metricsTbl").innerHTML = `
         <tr><td>${m[0]}</td><td><b>SonicDecision-${res.tier.toUpperCase()}</b> (${res.provider.toUpperCase()})</td></tr>

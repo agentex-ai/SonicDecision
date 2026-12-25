@@ -51,7 +51,7 @@ SonicDecision-{Nano,Pro,Ultra}/
 - Quantized weights are stored as paired keys `<name>.weight.q` (`int8 [out, in]`) and `<name>.weight.s` (`float16 [out, 1]`). Dequantize with `w = q.float() * s.float()`.
 - Prefixes: `dino.*` (`facebook/dinov2-small`, `image_size=518`, `patch_size=14`, `hidden_size=384`) and `proj.*` (`LayerNorm(768) -> Linear(768, 1024) -> GELU -> Dropout -> LayerNorm(1024) -> Linear(1024, 384)`).
 - Feature extraction: concatenate `[cls_token, patch_tokens.mean(dim=1)]` (`768`-d) → `proj.net(feat)` → L2-normalize.
-- **Video**: uniformly sample `4` keyframes (`np.linspace(0, total-1, 4, dtype=int)`), encode each frame, mean-pool, and L2-normalize into the shared text space. Score with `tau = 0.07` and `use_heads = False`.
+- **Video**: uniformly sample `4` keyframes (`np.linspace(0, total-1, 4, dtype=int)`), encode each frame, mean-pool, and L2-normalize into the shared text space. Score with `tau = 0.05` (matching the base JEPA `1/20` scale for strong cross-lingual image/video margins) and `use_heads = False`.
 
 ## 4. Universal Decision Primitives & System-2 Escalation
 
@@ -83,5 +83,6 @@ guard = client.noul(context, "Does the answer contain unsupported claims?")
 is_hallucinated = guard.value if not guard.needs_escalation else call_system2_llm_bool(context)
 ```
 
+- **Cardinality-Aware Escalation (Production / Demo Best Practice)**: Keep `noul` and binary `K = 2` choices strictly at `p_max >= 0.60` (preserving `93.4%–99.6%` WinoGrande & `100%` JudgeBench interception). For `K >= 3` open-vocabulary menus, scale the floor via equal-odds `max(0.15, R / (R + K - 1))` (`R = 1.50` at `0.60`) paired with partition-invariant pairwise confidence `p1 / (p1 + p2) >= pair_thr` (`0.60` Ultra / expert routes; `0.58` Nano/Pro text zero-shot; `0.53` cross-lingual `vision:` / `video:` zero-shot). For `score` (`K >= 3`), also allow adjacent top-2 concentration `p1 + p2 >= 2R / (2R + K - 2)` when `|idx1 - idx2| == 1`.
 - **Long Context (`8K–256K`)**: Prompts exceeding `single_pass_max_chars` automatically switch to **Menu-Aware Attention Chunk Pooling** (salience-weighted over chunks against candidate menu embeddings `Z_C`). Never truncate long prompts blindly when using `Nano`.
 - **China Mainland / ModelScope Deployments**: Load from `modelscope.hub.snapshot_download("agentex/SonicDecision-Nano")` with `MODELSCOPE_API_TOKEN` before falling back to HuggingFace.

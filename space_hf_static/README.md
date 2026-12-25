@@ -10,7 +10,7 @@ short_description: Multilingual Text, Image & Video Routing (ONNX Web)
 
 # ⚡ SonicDecision — Free Static Web Demo (`onnxruntime-web`)
 
-Runs **`SonicDecision-Nano`** (`onnx/backbone.onnx` + `onnx/heads.onnx`) **100% client-side in your browser** via WebAssembly (`onnxruntime-web`) — zero backend GPU/CPU server cost!
+Runs **`SonicDecision-Nano`** (`onnx/backbone.onnx` + `onnx/heads.onnx`), **`Pro`**, and **`Ultra`** **100% client-side in your browser** via **WebGPU** (default, with automatic WebAssembly SIMD fallback via `onnxruntime-web`) — zero backend GPU/CPU server cost!
 
 - **Full Server-Side Image & Video Gradio Demo**: [ModelScope Studio (`agentex/SonicDecision-Demo`)](https://modelscope.cn/studios/agentex/SonicDecision-Demo)
 - **Model Family**:

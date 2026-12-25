@@ -114,8 +114,16 @@ def evaluate_escalation(
         policy_tag = "fixed" if not adaptive else "binary"
     else:
         eff_p_thr = max(min_floor, min(base, odds / (odds + k - 1.0)))
-        is_compact_zs = (tier in ("Nano", "Pro")) and (not str(route).startswith("expert:"))
-        pair_thr = max(0.50, base - 0.02) if (is_compact_zs and base >= 0.55) else base
+        route_str = str(route)
+        is_multimodal_zs = route_str.startswith(("vision:", "video:"))
+        is_compact_zs = (tier in ("Nano", "Pro")) and (not route_str.startswith("expert:"))
+        if is_multimodal_zs and is_compact_zs and base >= 0.55:
+            # Open-vocab cross-lingual vision/video bridge on Nano/Pro has tighter cosine margins than Ultra
+            pair_thr = max(0.52, base - 0.07)
+        elif is_compact_zs and base >= 0.55:
+            pair_thr = max(0.50, base - 0.02)
+        else:
+            pair_thr = base
 
         if is_score:
             top2_adj = abs(best_idx - second_idx) == 1
@@ -220,16 +228,20 @@ class VisionBridge:
             }
         self.dino.load_state_dict(dino_sd, strict=True)
 
+        proj_sd = dequant_state_dict(raw, "proj.")
+        in_dim = int(proj_sd["net.0.weight"].shape[0])
+        hid_dim = int(proj_sd["net.1.bias"].shape[0])
+        out_dim = int(proj_sd["net.5.bias"].shape[0])
         self.proj = nn.Module()
         self.proj.net = nn.Sequential(
-            nn.LayerNorm(768),
-            nn.Linear(768, 1024),
+            nn.LayerNorm(in_dim),
+            nn.Linear(in_dim, hid_dim),
             nn.GELU(),
             nn.Dropout(0.0),
-            nn.LayerNorm(1024),
-            nn.Linear(1024, 384),
+            nn.LayerNorm(hid_dim),
+            nn.Linear(hid_dim, out_dim),
         )
-        self.proj.load_state_dict(dequant_state_dict(raw, "proj."), strict=True)
+        self.proj.load_state_dict(proj_sd, strict=True)
         self.dino.eval()
         self.proj.eval()
 
@@ -312,7 +324,14 @@ class SonicDecisionEngine:
                     self.train_protos = l2_norm(sf.get_tensor("meta.train_protos").float().numpy(), axis=-1)
 
         bb_path = None
-        for cand in ["onnx/backbone_wasm_q4.onnx", "onnx/backbone_fp16.onnx", "onnx/backbone.onnx"]:
+        # On server CPU, Nano FP16/FP32 is both faster (18.6 ms vs 25.1 ms) and lossless vs 4-bit WASM;
+        # Pro/Ultra prefer Q4 first to stay comfortably inside free 8GB RAM tiers.
+        bb_order = (
+            ["onnx/backbone_fp16.onnx", "onnx/backbone.onnx", "onnx/backbone_wasm_q4.onnx"]
+            if tier == "Nano"
+            else ["onnx/backbone_wasm_q4.onnx", "onnx/backbone_fp16.onnx", "onnx/backbone.onnx"]
+        )
+        for cand in bb_order:
             p = os.path.join(self.pack_dir, cand)
             if os.path.exists(p):
                 bb_path = p
@@ -485,7 +504,7 @@ class SonicDecisionEngine:
             labels,
             use_heads=False,
             escalation_threshold=escalation_threshold,
-            tau=0.07,
+            tau=0.05,
             mode="choice",
             adaptive_threshold=adaptive_threshold,
             route_override="vision:dinov2_open_vocab",
@@ -517,7 +536,7 @@ class SonicDecisionEngine:
             labels,
             use_heads=False,
             escalation_threshold=escalation_threshold,
-            tau=0.07,
+            tau=0.05,
             mode="choice",
             adaptive_threshold=adaptive_threshold,
             route_override=f"video:{len(pil_frames)}f_temporal_pool",
@@ -597,7 +616,11 @@ def format_status_md(res: Dict[str, object], lang: str = "中文") -> str:
             badge = f"### ⚠️ 触发 System-2 级联告警（{why}）"
         else:
             badge = f"### ✅ System-1 极速放行 (`{res['choice']}`)"
-        decision_val = "⚠️ 交由 System-2（System-1 主动弃权）" if esc else f"`{res['choice']}`"
+        decision_val = (
+            f"⚠️ 建议交由 System-2 复核（S1 候选参考：`{res['choice']}`）"
+            if esc
+            else f"`{res['choice']}`"
+        )
         return (
             f"{badge}\n\n"
             f"| 指标 | 数值 |\n| :--- | :--- |\n"
@@ -623,7 +646,11 @@ def format_status_md(res: Dict[str, object], lang: str = "中文") -> str:
         badge = f"### ⚠️ Escalate to System-2 LLM ({why})"
     else:
         badge = f"### ✅ System-1 Fast Path (`{res['choice']}`)"
-    decision_val = "⚠️ Deferred to System-2 (Abstained)" if esc else f"`{res['choice']}`"
+    decision_val = (
+        f"⚠️ Escalate to System-2 (S1 Top Guess: `{res['choice']}`)"
+        if esc
+        else f"`{res['choice']}`"
+    )
     return (
         f"{badge}\n\n"
         f"| Metric | Value |\n| :--- | :--- |\n"
