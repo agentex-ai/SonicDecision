@@ -252,7 +252,11 @@
           ["wasm", "🧩 WASM SIMD (CPU Fallback)"]
         ],
         loadBtn: "⚡ Load Model",
+        loadingBtn: "⏳ Loading...",
         runBtn: "⚡ Run Decision",
+        runningBtn: "⏳ Running...",
+        runningBadge: "⏳ Running browser inference (first pass compiles shaders & caches menu labels)...",
+        switchTierHint: (tier) => `Selected <b>SonicDecision-${tier.toUpperCase()}</b> — click <b>Load Model</b> to switch.`,
         tabText: "📝 Text Decision",
         tabMedia: "🖼️ Image & 🎬 Video Presets",
         tabLineup: "📊 3-Tier Lineup",
@@ -348,7 +352,11 @@
           ["wasm", "🧩 WASM SIMD（CPU 回退）"]
         ],
         loadBtn: "⚡ 加载模型",
+        loadingBtn: "⏳ 加载中...",
         runBtn: "⚡ 运行决策",
+        runningBtn: "⏳ 推理中...",
+        runningBadge: "⏳ 正在浏览器中运行推理（首次运行需编译着色器并缓存候选标签）...",
+        switchTierHint: (tier) => `已选择 <b>SonicDecision-${tier.toUpperCase()}</b> — 请点击上方 <b>加载模型</b> 完成切换。`,
         tabText: "📝 文本决策",
         tabMedia: "🖼️ 图像 & 🎬 视频案例",
         tabLineup: "📊 三档模型对比",
@@ -443,11 +451,14 @@
 
     const state = {
       ready: false,
+      running: false,
       tier: "nano",
       provider: HAS_WEBGPU ? "webgpu" : "wasm",
       tokenizer: null,
       bbSess: null,
       headsSess: null,
+      bbSource: null,
+      headsUrl: null,
       idMap: null,
       manifest: null,
       protos: null,
@@ -500,7 +511,7 @@
       document.getElementById("subEl").innerHTML = t.sub;
       document.getElementById("studioBadge").textContent = t.studioBadge;
       document.getElementById("loadBtn").textContent = t.loadBtn;
-      document.getElementById("runBtn").textContent = t.runBtn;
+      document.getElementById("runBtn").textContent = state.running ? t.runningBtn : t.runBtn;
       document.getElementById("tabBtnText").textContent = t.tabText;
       document.getElementById("tabBtnMedia").textContent = t.tabMedia;
       document.getElementById("tabBtnLineup").textContent = t.tabLineup;
@@ -848,8 +859,8 @@
       }
     }
 
-    async function createSessionForTier(source, tier, extraOpts = {}) {
-      const wantGpu = HAS_WEBGPU && epSel.value === "webgpu";
+    async function createSessionForTier(source, tier, extraOpts = {}, forceWasm = false) {
+      const wantGpu = !forceWasm && HAS_WEBGPU && epSel.value === "webgpu";
       if (wantGpu) {
         try {
           const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["webgpu"] });
@@ -896,15 +907,22 @@
 
     document.getElementById("tierSel").onchange = () => {
       document.getElementById("proNote").style.display = "none";
+      const selected = document.getElementById("tierSel").value;
+      if (state.ready && selected !== state.tier) {
+        setStatus(I18N[curLang].switchTierHint(selected), false);
+      }
     };
 
     document.getElementById("loadBtn").onclick = async () => {
+      if (state.running) return;
       const tier = document.getElementById("tierSel").value;
       const btn = document.getElementById("loadBtn");
+      const runBtn = document.getElementById("runBtn");
       btn.disabled = true;
+      btn.textContent = I18N[curLang].loadingBtn;
       state.ready = false;
       state.lastResult = null;
-      document.getElementById("runBtn").disabled = true;
+      runBtn.disabled = true;
       document.getElementById("proNote").style.display = "none";
       try {
         if (state.bbSess) { try { await state.bbSess.release(); } catch {} state.bbSess = null; }
@@ -942,8 +960,10 @@
         state.tokenizer = await AutoTokenizer.from_pretrained(tokRepo);
 
         setStatus(`3/4 Loading <code>onnx/heads.onnx</code>...`);
-        const hRes = await createSessionForTier(`${baseUrl}/onnx/heads.onnx`, "nano");
+        const headsUrl = `${baseUrl}/onnx/heads.onnx`;
+        const hRes = await createSessionForTier(headsUrl, tier);
         state.headsSess = hRes.sess;
+        state.headsUrl = headsUrl;
 
         const bbFile = "onnx/backbone_wasm_q4.onnx";
         const bbUrl = `${baseUrl}/${bbFile}`;
@@ -952,10 +972,12 @@
           // Nano (30.0 MiB) & Pro (135.3 MiB): Cache API persistent cache + live progress bar
           const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
           setStatus(`4/4 Initializing <code>${bbFile}</code>...`);
+          state.bbSource = bbBuf;
           bRes = await createSessionForTier(bbBuf, tier);
         } else {
           // Ultra (299.0 MiB): stream by URL directly (uses WebGPU in Auto/WebGPU mode!)
           setStatus(`4/4 Streaming <code>${bbFile}</code> (299.0 MiB Q4) into ${HAS_WEBGPU && epSel.value !== "wasm" ? "WebGPU" : "WASM SIMD"}...`);
+          state.bbSource = bbUrl;
           bRes = await createSessionForTier(bbUrl, tier);
         }
         state.bbSess = bRes.sess;
@@ -963,21 +985,38 @@
         state.labelCache.clear();
 
         state.ready = true;
-        document.getElementById("runBtn").disabled = false;
-        setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
-        runInference();
+        setStatus(`⏳ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) loaded on <b>${state.provider.toUpperCase()}</b> — running initial inference...`, true);
+        await runInference();
+        if (state.ready && state.lastResult) {
+          setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
+        }
       } catch (err) {
         console.error(err);
-        setStatus(`❌ Load error: <code>${err.message}</code>`);
+        state.ready = false;
+        setStatus(`❌ Load error: <code>${err.message || err}</code>`, false);
+        const badge = document.getElementById("resultBadge");
+        badge.className = "pill warn";
+        badge.textContent = `❌ ${err.message || err}`;
       } finally {
         btn.disabled = false;
+        btn.textContent = I18N[curLang].loadBtn;
+        runBtn.disabled = !state.ready || state.running;
       }
     };
 
-    async function runInference() {
-      if (!state.ready) return;
+    async function runInference(retriedWasm = false) {
+      if (!state.ready || (state.running && !retriedWasm)) return;
       const runBtn = document.getElementById("runBtn");
+      const loadBtn = document.getElementById("loadBtn");
+      state.running = true;
       runBtn.disabled = true;
+      loadBtn.disabled = true;
+      runBtn.textContent = I18N[curLang].runningBtn;
+      if (!state.lastResult) {
+        const badge = document.getElementById("resultBadge");
+        badge.className = "pill ok";
+        badge.textContent = I18N[curLang].runningBadge;
+      }
       try {
         const t = I18N[curLang];
         const mode = document.getElementById("modeSel").value;
@@ -1064,12 +1103,43 @@
           provider: state.provider
         };
         renderResult(state.lastResult);
+      } catch (err) {
+        console.error("Inference error:", err);
+        if (state.provider === "webgpu" && !retriedWasm && state.bbSource && state.headsUrl) {
+          try {
+            setStatus(`⚠️ WebGPU runtime fallback to WASM SIMD (<code>${err.message || err}</code>)...`, false);
+            if (state.bbSess) { try { await state.bbSess.release(); } catch {} }
+            if (state.headsSess) { try { await state.headsSess.release(); } catch {} }
+            const hRes = await createSessionForTier(state.headsUrl, state.tier, {}, true);
+            const bRes = await createSessionForTier(state.bbSource, state.tier, {}, true);
+            state.headsSess = hRes.sess;
+            state.bbSess = bRes.sess;
+            state.provider = "wasm";
+            epSel.value = "wasm";
+            state.labelCache.clear();
+            await runInference(true);
+            setStatus(`✅ <b>SonicDecision-${state.tier.toUpperCase()}</b> ready (auto-fallback to <b>WASM</b>)!`, true);
+            return;
+          } catch (fbErr) {
+            console.error("WASM fallback error:", fbErr);
+            err = fbErr;
+          }
+        }
+        const badge = document.getElementById("resultBadge");
+        badge.className = "pill warn";
+        badge.textContent = `❌ Inference error: ${err.message || err}`;
+        setStatus(`❌ Inference error: <code>${err.message || err}</code>`, false);
       } finally {
-        runBtn.disabled = false;
+        if (!retriedWasm) {
+          state.running = false;
+          runBtn.textContent = I18N[curLang].runBtn;
+          runBtn.disabled = !state.ready;
+          loadBtn.disabled = false;
+        }
       }
     }
 
-    document.getElementById("runBtn").onclick = runInference;
+    document.getElementById("runBtn").onclick = () => runInference(false);
     applyLang(curLang, true);
   </script>
 </body>

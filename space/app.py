@@ -925,6 +925,20 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
         lang_sel = gr.Radio(["中文", "English"], value="中文", label="语言 / Language")
         tier_sel = gr.Dropdown(["Nano", "Pro", "Ultra"], value="Nano", label="模型档位（文本与批量推理）")
 
+    def _build_examples(inputs, headers: List[str], **kwargs):
+        saved = [getattr(c, "label", None) for c in inputs]
+        try:
+            for c, h in zip(inputs, headers):
+                c.label = h
+            ex = gr.Examples(inputs=inputs, **kwargs)
+            ds = getattr(ex, "dataset", None)
+            if ds is not None:
+                ds.headers = list(headers)
+            return ex
+        finally:
+            for c, orig in zip(inputs, saved):
+                c.label = orig
+
     with gr.Tabs():
         with gr.Tab("📝 文本决策") as tab_text:
             with gr.Row():
@@ -940,9 +954,25 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                     t_md_out = gr.Markdown()
 
             with gr.Group(visible=True) as zh_ex_group:
-                gr.Examples(examples=ZH_TEXT_EXAMPLES, inputs=[tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc, t_adapt], outputs=[t_label_out, t_md_out], fn=run_text_demo, cache_examples=False, label="🇨🇳 中文预制案例")
+                _build_examples(
+                    inputs=[tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc, t_adapt],
+                    headers=["模型档位", "语言", "决策原语", "输入文本", "候选标签菜单", "放行阈值 (p_max)", "K-自适应"],
+                    examples=ZH_TEXT_EXAMPLES,
+                    outputs=[t_label_out, t_md_out],
+                    fn=run_text_demo,
+                    cache_examples=False,
+                    label="🇨🇳 中文预制案例",
+                )
             with gr.Group(visible=False) as en_ex_group:
-                gr.Examples(examples=EN_TEXT_EXAMPLES, inputs=[tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc, t_adapt], outputs=[t_label_out, t_md_out], fn=run_text_demo, cache_examples=False, label="🌐 English Presets")
+                _build_examples(
+                    inputs=[tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc, t_adapt],
+                    headers=["Tier", "Language", "Primitive", "Input Prompt", "Candidate Menu", "Threshold (p_max)", "K-Adaptive"],
+                    examples=EN_TEXT_EXAMPLES,
+                    outputs=[t_label_out, t_md_out],
+                    fn=run_text_demo,
+                    cache_examples=False,
+                    label="🌐 English Presets",
+                )
             t_btn.click(run_text_demo, [tier_sel, lang_sel, t_mode, t_prompt, t_labels, t_esc, t_adapt], [t_label_out, t_md_out])
 
         with gr.Tab("🖼️ 图像零样本") as tab_img:
@@ -958,9 +988,25 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                     i_md_out = gr.Markdown()
 
             with gr.Group(visible=True) as zh_img_group:
-                gr.Examples(examples=[ex for ex in ZH_IMAGE_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, i_img, i_labels, i_esc, i_adapt], outputs=[i_label_out, i_md_out], fn=run_image_demo, cache_examples=False, label="🇨🇳 内置高清图案例（橘猫 · 跑车 · 拉面 · 雪山）")
+                _build_examples(
+                    inputs=[lang_sel, i_img, i_labels, i_esc, i_adapt],
+                    headers=["语言", "图片", "零样本候选标签", "放行阈值 (p_max)", "K-自适应"],
+                    examples=[ex for ex in ZH_IMAGE_EXAMPLES if os.path.exists(ex[1])],
+                    outputs=[i_label_out, i_md_out],
+                    fn=run_image_demo,
+                    cache_examples=False,
+                    label="🇨🇳 内置高清图案例（橘猫 · 跑车 · 拉面 · 雪山）",
+                )
             with gr.Group(visible=False) as en_img_group:
-                gr.Examples(examples=[ex for ex in EN_IMAGE_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, i_img, i_labels, i_esc, i_adapt], outputs=[i_label_out, i_md_out], fn=run_image_demo, cache_examples=False, label="🌐 Image Presets (Cat · Sports Car · Ramen · Mountain)")
+                _build_examples(
+                    inputs=[lang_sel, i_img, i_labels, i_esc, i_adapt],
+                    headers=["Language", "Image", "Zero-Shot Labels", "Threshold (p_max)", "K-Adaptive"],
+                    examples=[ex for ex in EN_IMAGE_EXAMPLES if os.path.exists(ex[1])],
+                    outputs=[i_label_out, i_md_out],
+                    fn=run_image_demo,
+                    cache_examples=False,
+                    label="🌐 Image Presets (Cat · Sports Car · Ramen · Mountain)",
+                )
             i_btn.click(run_image_demo, [lang_sel, i_img, i_labels, i_esc, i_adapt], [i_label_out, i_md_out])
 
         with gr.Tab("🎬 视频 4 帧分类") as tab_vid:
@@ -977,9 +1023,25 @@ with gr.Blocks(**_BLOCKS_KW) as demo:
                     v_md_out = gr.Markdown()
 
             with gr.Group(visible=True) as zh_vid_group:
-                gr.Examples(examples=[ex for ex in ZH_VIDEO_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, v_vid, v_labels, v_esc, v_adapt], outputs=[v_label_out, v_gallery, v_md_out], fn=run_video_demo, cache_examples=False, label="🇨🇳 内置短视频案例")
+                _build_examples(
+                    inputs=[lang_sel, v_vid, v_labels, v_esc, v_adapt],
+                    headers=["语言", "视频", "视频场景标签", "放行阈值 (p_max)", "K-自适应"],
+                    examples=[ex for ex in ZH_VIDEO_EXAMPLES if os.path.exists(ex[1])],
+                    outputs=[v_label_out, v_gallery, v_md_out],
+                    fn=run_video_demo,
+                    cache_examples=False,
+                    label="🇨🇳 内置短视频案例",
+                )
             with gr.Group(visible=False) as en_vid_group:
-                gr.Examples(examples=[ex for ex in EN_VIDEO_EXAMPLES if os.path.exists(ex[1])], inputs=[lang_sel, v_vid, v_labels, v_esc, v_adapt], outputs=[v_label_out, v_gallery, v_md_out], fn=run_video_demo, cache_examples=False, label="🌐 Video Presets")
+                _build_examples(
+                    inputs=[lang_sel, v_vid, v_labels, v_esc, v_adapt],
+                    headers=["Language", "Video", "Video Scene Labels", "Threshold (p_max)", "K-Adaptive"],
+                    examples=[ex for ex in EN_VIDEO_EXAMPLES if os.path.exists(ex[1])],
+                    outputs=[v_label_out, v_gallery, v_md_out],
+                    fn=run_video_demo,
+                    cache_examples=False,
+                    label="🌐 Video Presets",
+                )
             v_btn.click(run_video_demo, [lang_sel, v_vid, v_labels, v_esc, v_adapt], [v_label_out, v_gallery, v_md_out])
 
         with gr.Tab("⚡ 批量并行 & 三档对比") as tab_batch:
