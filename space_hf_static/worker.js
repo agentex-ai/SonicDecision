@@ -35,7 +35,8 @@ function l2norm(arr) {
 }
 
 function softmax(logits) {
-  const m = Math.max(...logits);
+  let m = -Infinity;
+  for (let i = 0; i < logits.length; i++) if (logits[i] > m) m = logits[i];
   const ex = logits.map(v => Math.exp(v - m));
   const sum = ex.reduce((a, b) => a + b, 0);
   return ex.map(v => v / sum);
@@ -197,9 +198,14 @@ async function handleLoad(msg) {
   state.protoNames = webMeta.proto_names || ["ag_news", "banking77", "massive", "dair", "ragtruth", "fin"];
 
   if (webMeta.keep_ids) {
-    const maxId = Math.max(...webMeta.keep_ids) + 1;
-    state.idMap = new Int32Array(Math.max(maxId, 250037)).fill(3);
-    webMeta.keep_ids.forEach((origId, idx) => { state.idMap[origId] = idx; });
+    let maxId = 0;
+    for (let i = 0; i < webMeta.keep_ids.length; i++) {
+      if (webMeta.keep_ids[i] > maxId) maxId = webMeta.keep_ids[i];
+    }
+    state.idMap = new Int32Array(Math.max(maxId + 1, 250037)).fill(3);
+    for (let i = 0; i < webMeta.keep_ids.length; i++) {
+      state.idMap[webMeta.keep_ids[i]] = i;
+    }
   } else {
     state.idMap = null;
   }

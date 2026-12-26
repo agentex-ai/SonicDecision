@@ -836,7 +836,7 @@
         try { worker.terminate(); } catch {}
         worker = null;
       }
-      worker = new Worker("./worker.js?v=1", { type: "module" });
+      worker = new Worker("./worker.js?v=2", { type: "module" });
       worker.onmessage = (event) => {
         const msg = event.data;
         if (!msg || msg.reqId !== activeReqId) return;
