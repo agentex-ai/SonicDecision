@@ -61,6 +61,14 @@
       height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--cyan));
       transition: width 0.15s ease;
     }
+    .prog-fill.indeterminate {
+      width: 45% !important;
+      animation: prog-slide 1.25s ease-in-out infinite;
+    }
+    @keyframes prog-slide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(260%); }
+    }
     .status-left { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; flex: 1; min-width: 240px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
     .dot.ready { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
@@ -234,11 +242,6 @@
   </div>
 
   <script type="module">
-    import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs";
-    import { AutoTokenizer, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
-
-    env.allowLocalModels = false;
-    ort.env.wasm.simd = true;
     const HAS_WEBGPU = typeof navigator !== "undefined" && !!navigator.gpu;
 
     const I18N = {
@@ -252,10 +255,11 @@
           ["wasm", "🧩 WASM SIMD (CPU Fallback)"]
         ],
         loadBtn: "⚡ Load Model",
-        loadingBtn: "⏳ Loading...",
+        cancelBtn: "🛑 Cancel",
         runBtn: "⚡ Run Decision",
         runningBtn: "⏳ Running...",
-        runningBadge: "⏳ Running browser inference (first pass compiles shaders & caches menu labels)...",
+        runningBadge: "⏳ Running browser inference in background worker (first pass compiles shaders & caches menu labels)...",
+        cancelledStatus: "Load cancelled. Select a tier and click <b>Load Model</b> to start.",
         switchTierHint: (tier) => `Selected <b>SonicDecision-${tier.toUpperCase()}</b> — click <b>Load Model</b> to switch.`,
         tabText: "📝 Text Decision",
         tabMedia: "🖼️ Image & 🎬 Video Presets",
@@ -352,10 +356,11 @@
           ["wasm", "🧩 WASM SIMD（CPU 回退）"]
         ],
         loadBtn: "⚡ 加载模型",
-        loadingBtn: "⏳ 加载中...",
+        cancelBtn: "🛑 取消加载",
         runBtn: "⚡ 运行决策",
         runningBtn: "⏳ 推理中...",
-        runningBadge: "⏳ 正在浏览器中运行推理（首次运行需编译着色器并缓存候选标签）...",
+        runningBadge: "⏳ 正在后台线程运行推理（首次运行需编译着色器并缓存候选标签，页面保持流畅）...",
+        cancelledStatus: "已取消加载。请选择模型档位并点击 <b>加载模型</b>。",
         switchTierHint: (tier) => `已选择 <b>SonicDecision-${tier.toUpperCase()}</b> — 请点击上方 <b>加载模型</b> 完成切换。`,
         tabText: "📝 文本决策",
         tabMedia: "🖼️ 图像 & 🎬 视频案例",
@@ -451,19 +456,11 @@
 
     const state = {
       ready: false,
+      loading: false,
       running: false,
       tier: "nano",
       provider: HAS_WEBGPU ? "webgpu" : "wasm",
-      tokenizer: null,
-      bbSess: null,
-      headsSess: null,
-      bbSource: null,
-      headsUrl: null,
-      idMap: null,
-      manifest: null,
-      protos: null,
-      protoNames: [],
-      labelCache: new Map(),
+      bbFile: "onnx/backbone_wasm_q4.onnx",
       lastResult: null
     };
 
@@ -510,7 +507,7 @@
       document.getElementById("titleEl").textContent = t.title;
       document.getElementById("subEl").innerHTML = t.sub;
       document.getElementById("studioBadge").textContent = t.studioBadge;
-      document.getElementById("loadBtn").textContent = t.loadBtn;
+      document.getElementById("loadBtn").textContent = state.loading ? t.cancelBtn : t.loadBtn;
       document.getElementById("runBtn").textContent = state.running ? t.runningBtn : t.runBtn;
       document.getElementById("tabBtnText").textContent = t.tabText;
       document.getElementById("tabBtnMedia").textContent = t.tabMedia;
@@ -588,11 +585,11 @@
         </tbody>
       `;
 
-      if (!state.ready) {
+      if (!state.ready && !state.loading) {
         setStatus(t.idleStatus, false);
         document.getElementById("resultBadge").textContent = t.readyBadge;
         renderEmptyMetrics();
-      } else {
+      } else if (state.ready && !state.running) {
         runInference();
       }
     }
@@ -802,344 +799,201 @@
       `;
     }
 
-    async function fetchWithCacheAndProgress(url, label) {
+    let worker = null;
+    let activeReqId = 0;
+    let statusTimer = null;
+    let timedBaseHtml = "";
+    let timedStart = 0;
+
+    function stopStatusTimer() {
+      if (statusTimer) {
+        clearInterval(statusTimer);
+        statusTimer = null;
+      }
+    }
+
+    function startTimedStatus(baseHtml, ready = false) {
+      stopStatusTimer();
+      timedBaseHtml = baseHtml;
+      timedStart = performance.now();
+      setStatus(baseHtml, ready);
+      statusTimer = setInterval(() => {
+        const sec = ((performance.now() - timedStart) / 1000).toFixed(1);
+        document.getElementById("statusText").innerHTML = `${timedBaseHtml} <span style="color:var(--cyan);">(${sec}s)</span>`;
+      }, 200);
+    }
+
+    function setProgress(visible, pct = 0, indeterminate = false) {
       const progWrap = document.getElementById("progWrap");
       const progFill = document.getElementById("progFill");
-      progWrap.style.display = "block";
-      progFill.style.width = "0%";
-      try {
-        if ("caches" in window) {
-          const cache = await caches.open("sonicdecision-onnx-v2");
-          const hit = await cache.match(url);
-          if (hit) {
-            setStatus(`⚡ Loaded <code>${label}</code> from browser cache!`);
-            progFill.style.width = "100%";
-            return new Uint8Array(await hit.arrayBuffer());
-          }
-        }
-        const resp = await fetch(url);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${label}`);
-        const total = Number(resp.headers.get("content-length") || 0);
-        const reader = resp.body ? resp.body.getReader() : null;
-        let bytes;
-        if (reader) {
-          const chunks = [];
-          let received = 0;
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            chunks.push(value);
-            received += value.length;
-            if (total > 0) {
-              const pct = Math.min(100, Math.round((received / total) * 100));
-              progFill.style.width = pct + "%";
-              setStatus(`Downloading <code>${label}</code>: ${(received / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MiB (${pct}%)`);
-            } else {
-              setStatus(`Downloading <code>${label}</code>: ${(received / 1048576).toFixed(1)} MiB...`);
-            }
-          }
-          bytes = new Uint8Array(received);
-          let offset = 0;
-          for (const c of chunks) { bytes.set(c, offset); offset += c.length; }
-        } else {
-          bytes = new Uint8Array(await resp.arrayBuffer());
-          progFill.style.width = "100%";
-        }
-        if ("caches" in window) {
-          try {
-            const cache = await caches.open("sonicdecision-onnx-v2");
-            await cache.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } }));
-          } catch (ce) {
-            console.warn("Cache API skipped:", ce);
-          }
-        }
-        return bytes;
-      } finally {
-        setTimeout(() => { progWrap.style.display = "none"; }, 600);
-      }
+      progWrap.style.display = visible ? "block" : "none";
+      progFill.classList.toggle("indeterminate", !!indeterminate);
+      if (!indeterminate) progFill.style.width = `${pct}%`;
     }
 
-    async function createSessionForTier(source, tier, extraOpts = {}, forceWasm = false) {
-      const wantGpu = !forceWasm && HAS_WEBGPU && epSel.value === "webgpu";
-      if (wantGpu) {
-        try {
-          const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["webgpu"] });
-          return { sess: s, ep: "webgpu" };
-        } catch (e) {
-          console.warn("WebGPU fallback to WASM:", e);
-        }
+    function resetWorker() {
+      if (worker) {
+        try { worker.terminate(); } catch {}
+        worker = null;
       }
-      const s = await ort.InferenceSession.create(source, { ...extraOpts, executionProviders: ["wasm"] });
-      return { sess: s, ep: "wasm" };
-    }
+      worker = new Worker("./worker.js?v=1", { type: "module" });
+      worker.onmessage = (event) => {
+        const msg = event.data;
+        if (!msg || msg.reqId !== activeReqId) return;
+        const loadBtn = document.getElementById("loadBtn");
+        const runBtn = document.getElementById("runBtn");
 
-    async function encodeOne(text, isQuery = true) {
-      let formatted = text;
-      if (state.tier === "ultra") {
-        formatted = isQuery
-          ? `Instruct: Classify the text into the best matching category.\nQuery: ${text}`
-          : text;
-      } else if (state.tier === "nano") {
-        formatted = (text.startsWith("query:") || text.startsWith("passage:")) ? text : `query: ${text}`;
-      }
-      const enc = await state.tokenizer(formatted, { truncation: true, max_length: 255 });
-      const rawIds = enc.input_ids.data;
-      const rawMask = enc.attention_mask.data;
-      const needEos = state.tier === "ultra" && (rawIds.length === 0 || Number(rawIds[rawIds.length - 1]) !== 151643);
-      const n = rawIds.length + (needEos ? 1 : 0);
-      const mapped = new BigInt64Array(n);
-      const mask = new BigInt64Array(n);
-      for (let i = 0; i < rawIds.length; i++) {
-        const id = Number(rawIds[i]);
-        mapped[i] = BigInt(state.idMap ? (state.idMap[Math.min(id, state.idMap.length - 1)] ?? 3) : id);
-        mask[i] = BigInt(Number(rawMask[i]));
-      }
-      if (needEos) {
-        mapped[n - 1] = 151643n; // Harrier-0.6B <|endoftext|> EOS token for last-token pooling
-        mask[n - 1] = 1n;
-      }
-      const out = await state.bbSess.run({
-        input_ids: new ort.Tensor("int64", mapped, [1, n]),
-        attention_mask: new ort.Tensor("int64", mask, [1, n])
-      });
-      return l2norm(out.embedding.data);
+        if (msg.type === "status") {
+          if (msg.timed) startTimedStatus(msg.html, !!msg.ready);
+          else {
+            stopStatusTimer();
+            setStatus(msg.html, !!msg.ready);
+          }
+        } else if (msg.type === "progress") {
+          setProgress(msg.visible, msg.pct, msg.indeterminate);
+        } else if (msg.type === "provider_switched") {
+          state.provider = msg.provider;
+          epSel.value = msg.provider;
+        } else if (msg.type === "loaded") {
+          stopStatusTimer();
+          state.loading = false;
+          state.ready = true;
+          state.tier = msg.tier;
+          state.provider = msg.provider;
+          state.bbFile = msg.bbFile;
+          loadBtn.disabled = false;
+          loadBtn.textContent = I18N[curLang].loadBtn;
+          runBtn.disabled = false;
+          runBtn.textContent = I18N[curLang].runBtn;
+          setStatus(
+            `✅ <b>SonicDecision-${msg.tier.toUpperCase()}</b> (${msg.bbFile}) ready (<b>${msg.provider.toUpperCase()}</b>)!`,
+            true
+          );
+          runInference();
+        } else if (msg.type === "result") {
+          stopStatusTimer();
+          state.running = false;
+          state.provider = msg.provider;
+          state.lastResult = msg;
+          runBtn.disabled = false;
+          runBtn.textContent = I18N[curLang].runBtn;
+          loadBtn.disabled = false;
+          loadBtn.textContent = I18N[curLang].loadBtn;
+          setStatus(
+            `✅ <b>SonicDecision-${msg.tier.toUpperCase()}</b> (${state.bbFile}) ready (<b>${msg.provider.toUpperCase()}</b>)!`,
+            true
+          );
+          renderResult(msg);
+        } else if (msg.type === "error") {
+          stopStatusTimer();
+          setProgress(false);
+          if (msg.stage === "load") {
+            state.loading = false;
+            state.ready = false;
+          }
+          state.running = false;
+          loadBtn.disabled = false;
+          loadBtn.textContent = I18N[curLang].loadBtn;
+          runBtn.disabled = !state.ready;
+          runBtn.textContent = I18N[curLang].runBtn;
+          const prefix = msg.stage === "load" ? "Load error" : "Inference error";
+          setStatus(`❌ ${prefix}: <code>${msg.message}</code>`, false);
+          const badge = document.getElementById("resultBadge");
+          badge.className = "pill warn";
+          badge.textContent = `❌ ${prefix}: ${msg.message}`;
+        }
+      };
+      worker.onerror = (err) => {
+        stopStatusTimer();
+        setProgress(false);
+        state.loading = false;
+        state.running = false;
+        state.ready = false;
+        const loadBtn = document.getElementById("loadBtn");
+        const runBtn = document.getElementById("runBtn");
+        loadBtn.disabled = false;
+        loadBtn.textContent = I18N[curLang].loadBtn;
+        runBtn.disabled = true;
+        runBtn.textContent = I18N[curLang].runBtn;
+        const m = err?.message || "Worker script failed to initialize";
+        setStatus(`❌ Worker error: <code>${m}</code>`, false);
+      };
     }
 
     document.getElementById("tierSel").onchange = () => {
       document.getElementById("proNote").style.display = "none";
       const selected = document.getElementById("tierSel").value;
-      if (state.ready && selected !== state.tier) {
+      if (state.ready && !state.loading && selected !== state.tier) {
         setStatus(I18N[curLang].switchTierHint(selected), false);
       }
     };
 
-    document.getElementById("loadBtn").onclick = async () => {
-      if (state.running) return;
-      const tier = document.getElementById("tierSel").value;
+    document.getElementById("loadBtn").onclick = () => {
       const btn = document.getElementById("loadBtn");
       const runBtn = document.getElementById("runBtn");
-      btn.disabled = true;
-      btn.textContent = I18N[curLang].loadingBtn;
-      state.ready = false;
-      state.lastResult = null;
-      runBtn.disabled = true;
-      document.getElementById("proNote").style.display = "none";
-      try {
-        if (state.bbSess) { try { await state.bbSess.release(); } catch {} state.bbSess = null; }
-        if (state.headsSess) { try { await state.headsSess.release(); } catch {} state.headsSess = null; }
-
-        const isUltra = tier === "ultra";
-        const isPro = tier === "pro";
-        const repo = isUltra
-          ? "agentex-ai/SonicDecision-Ultra"
-          : (isPro ? "agentex-ai/SonicDecision-Pro" : "agentex-ai/SonicDecision-Nano");
-        const baseUrl = `https://huggingface.co/${repo}/resolve/main`;
-        const metaFile = isUltra ? "./web_meta_ultra.json" : (isPro ? "./web_meta_pro.json" : "./web_meta.json");
-
-        setStatus(`1/4 Loading ${tier.toUpperCase()} metadata...`);
-        const metaResp = await fetch(metaFile);
-        if (!metaResp.ok) throw new Error(`Missing ${metaFile}`);
-        const webMeta = await metaResp.json();
-        state.tier = tier;
-        state.manifest = webMeta.manifest;
-        state.protos = webMeta.train_protos;
-        state.protoNames = webMeta.proto_names || ["ag_news", "banking77", "massive", "dair", "ragtruth", "fin"];
-
-        if (webMeta.keep_ids) {
-          const maxId = Math.max(...webMeta.keep_ids) + 1;
-          state.idMap = new Int32Array(Math.max(maxId, 250037)).fill(3);
-          webMeta.keep_ids.forEach((origId, idx) => { state.idMap[origId] = idx; });
-        } else {
-          state.idMap = null;
-        }
-
-        setStatus(`2/4 Loading tokenizer...`);
-        const tokRepo = isUltra
-          ? "microsoft/harrier-oss-v1-0.6b"
-          : (isPro ? "agentex-ai/SonicDecision-Pro" : "intfloat/multilingual-e5-small");
-        state.tokenizer = await AutoTokenizer.from_pretrained(tokRepo);
-
-        setStatus(`3/4 Loading <code>onnx/heads.onnx</code>...`);
-        const headsUrl = `${baseUrl}/onnx/heads.onnx`;
-        const hRes = await createSessionForTier(headsUrl, tier);
-        state.headsSess = hRes.sess;
-        state.headsUrl = headsUrl;
-
-        const bbFile = "onnx/backbone_wasm_q4.onnx";
-        const bbUrl = `${baseUrl}/${bbFile}`;
-        let bRes;
-        if (!isUltra) {
-          // Nano (30.0 MiB) & Pro (135.3 MiB): Cache API persistent cache + live progress bar
-          const bbBuf = await fetchWithCacheAndProgress(bbUrl, `${tier}/${bbFile}`);
-          setStatus(`4/4 Initializing <code>${bbFile}</code>...`);
-          state.bbSource = bbBuf;
-          bRes = await createSessionForTier(bbBuf, tier);
-        } else {
-          // Ultra (299.0 MiB): stream by URL directly (uses WebGPU in Auto/WebGPU mode!)
-          setStatus(`4/4 Streaming <code>${bbFile}</code> (299.0 MiB Q4) into ${HAS_WEBGPU && epSel.value !== "wasm" ? "WebGPU" : "WASM SIMD"}...`);
-          state.bbSource = bbUrl;
-          bRes = await createSessionForTier(bbUrl, tier);
-        }
-        state.bbSess = bRes.sess;
-        state.provider = bRes.ep;
-        state.labelCache.clear();
-
-        state.ready = true;
-        setStatus(`⏳ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) loaded on <b>${state.provider.toUpperCase()}</b> — running initial inference...`, true);
-        await runInference();
-        if (state.ready && state.lastResult) {
-          setStatus(`✅ <b>SonicDecision-${tier.toUpperCase()}</b> (${bbFile}) ready (<b>${state.provider.toUpperCase()}</b>)!`, true);
-        }
-      } catch (err) {
-        console.error(err);
+      if (state.loading) {
+        activeReqId += 1;
+        stopStatusTimer();
+        setProgress(false);
+        if (worker) { try { worker.terminate(); } catch {} worker = null; }
+        state.loading = false;
+        state.running = false;
         state.ready = false;
-        setStatus(`❌ Load error: <code>${err.message || err}</code>`, false);
-        const badge = document.getElementById("resultBadge");
-        badge.className = "pill warn";
-        badge.textContent = `❌ ${err.message || err}`;
-      } finally {
         btn.disabled = false;
         btn.textContent = I18N[curLang].loadBtn;
-        runBtn.disabled = !state.ready || state.running;
+        runBtn.disabled = true;
+        runBtn.textContent = I18N[curLang].runBtn;
+        setStatus(I18N[curLang].cancelledStatus, false);
+        return;
       }
+      if (state.running) return;
+
+      const tier = document.getElementById("tierSel").value;
+      const preferredEp = HAS_WEBGPU && epSel.value === "webgpu" ? "webgpu" : "wasm";
+      activeReqId += 1;
+      state.loading = true;
+      state.ready = false;
+      state.lastResult = null;
+      btn.disabled = false;
+      btn.textContent = I18N[curLang].cancelBtn;
+      runBtn.disabled = true;
+      document.getElementById("proNote").style.display = "none";
+
+      resetWorker();
+      worker.postMessage({ type: "load", reqId: activeReqId, tier, preferredEp });
     };
 
-    async function runInference(retriedWasm = false) {
-      if (!state.ready || (state.running && !retriedWasm)) return;
+    function runInference() {
+      if (!state.ready || state.running || !worker) return;
+      const t = I18N[curLang];
+      const mode = document.getElementById("modeSel").value;
+      const prompt = document.getElementById("promptIn").value.trim();
+      let labels = [];
+      if (mode === "noul") labels = t.noulLabels;
+      else if (mode === "score") labels = t.scoreLabels;
+      else labels = document.getElementById("labelsIn").value.split("\n").map(s => s.trim()).filter(Boolean);
+      if (!prompt || labels.length < 2) return;
+
       const runBtn = document.getElementById("runBtn");
       const loadBtn = document.getElementById("loadBtn");
       state.running = true;
       runBtn.disabled = true;
       loadBtn.disabled = true;
-      runBtn.textContent = I18N[curLang].runningBtn;
+      runBtn.textContent = t.runningBtn;
+      startTimedStatus(
+        `⏳ <b>SonicDecision-${state.tier.toUpperCase()}</b> (${state.provider.toUpperCase()}) — running inference...`,
+        true
+      );
       if (!state.lastResult) {
         const badge = document.getElementById("resultBadge");
         badge.className = "pill ok";
-        badge.textContent = I18N[curLang].runningBadge;
+        badge.textContent = t.runningBadge;
       }
-      try {
-        const t = I18N[curLang];
-        const mode = document.getElementById("modeSel").value;
-        const prompt = document.getElementById("promptIn").value.trim();
-        let labels = [];
-        if (mode === "noul") labels = t.noulLabels;
-        else if (mode === "score") labels = t.scoreLabels;
-        else labels = document.getElementById("labelsIn").value.split("\n").map(s => s.trim()).filter(Boolean);
-        if (!prompt || labels.length < 2) return;
-
-        const t0 = performance.now();
-        const z = await encodeOne(prompt, true);
-        const labelEmbs = [];
-        for (const lb of labels) {
-          const ck = `${state.tier}:${lb}`;
-          if (state.labelCache.has(ck)) {
-            labelEmbs.push(state.labelCache.get(ck));
-          } else {
-            const emb = await encodeOne(lb, false);
-            state.labelCache.set(ck, emb);
-            labelEmbs.push(emb);
-          }
-        }
-
-        const dim = z.length;
-        const muRaw = new Float32Array(dim);
-        for (const e of labelEmbs) for (let i = 0; i < dim; i++) muRaw[i] += e[i] / labelEmbs.length;
-        const mu = l2norm(muRaw);
-
-        let route = "zeroshot", gateSim = 0;
-        const gateThr = state.manifest?.gate_thr ?? (state.tier === "nano" ? 0.99 : 0.90);
-        if (state.protos && state.protos.length) {
-          let bestIdx = 0, bestS = -1;
-          state.protos.forEach((p, idx) => {
-            let s = 0;
-            for (let i = 0; i < dim; i++) s += mu[i] * p[i];
-            if (s > bestS) { bestS = s; bestIdx = idx; }
-          });
-          gateSim = bestS;
-          if (gateSim >= gateThr) route = `expert:${state.protoNames[bestIdx] || bestIdx}`;
-        }
-
-        let q;
-        const inNames = state.headsSess.inputNames || [];
-        if (state.tier === "pro") {
-          const flatCe = new Float32Array(labelEmbs.length * dim);
-          labelEmbs.forEach((e, idx) => flatCe.set(e, idx * dim));
-          const feeds = inNames.includes("zx")
-            ? { zx: new ort.Tensor("float32", z, [1, dim]), z_menu: new ort.Tensor("float32", flatCe, [labelEmbs.length, dim]) }
-            : { sx: new ort.Tensor("float32", z, [1, dim]), mu_c: new ort.Tensor("float32", mu, [1, dim]) };
-          const hOut = await state.headsSess.run(feeds);
-          const outKey = Object.keys(hOut)[0];
-          q = l2norm(hOut[outKey].data);
-          if (hOut.gate_sim) gateSim = Number(hOut.gate_sim.data[0]);
-          if (hOut.route_idx) {
-            const rIdx = Number(hOut.route_idx.data[0]);
-            if (gateSim >= gateThr) route = `expert:${state.protoNames[rIdx] || rIdx}`;
-          }
-        } else {
-          const hOut = await state.headsSess.run({
-            z: new ort.Tensor("float32", z, [1, dim]),
-            menu_proto: new ort.Tensor("float32", mu, [1, dim])
-          });
-          q = l2norm(hOut.z_out.data);
-        }
-
-        const tau = state.manifest?.effective_tau ?? 0.05465;
-        const logits = labelEmbs.map(e => {
-          let dot = 0;
-          for (let i = 0; i < dim; i++) dot += q[i] * e[i];
-          return dot / tau;
-        });
-        const probs = softmax(logits);
-        const elapsed = performance.now() - t0;
-
-        state.lastResult = {
-          probs,
-          labels,
-          mode,
-          route,
-          gateSim,
-          elapsed,
-          tier: state.tier,
-          provider: state.provider
-        };
-        renderResult(state.lastResult);
-      } catch (err) {
-        console.error("Inference error:", err);
-        if (state.provider === "webgpu" && !retriedWasm && state.bbSource && state.headsUrl) {
-          try {
-            setStatus(`⚠️ WebGPU runtime fallback to WASM SIMD (<code>${err.message || err}</code>)...`, false);
-            if (state.bbSess) { try { await state.bbSess.release(); } catch {} }
-            if (state.headsSess) { try { await state.headsSess.release(); } catch {} }
-            const hRes = await createSessionForTier(state.headsUrl, state.tier, {}, true);
-            const bRes = await createSessionForTier(state.bbSource, state.tier, {}, true);
-            state.headsSess = hRes.sess;
-            state.bbSess = bRes.sess;
-            state.provider = "wasm";
-            epSel.value = "wasm";
-            state.labelCache.clear();
-            await runInference(true);
-            setStatus(`✅ <b>SonicDecision-${state.tier.toUpperCase()}</b> ready (auto-fallback to <b>WASM</b>)!`, true);
-            return;
-          } catch (fbErr) {
-            console.error("WASM fallback error:", fbErr);
-            err = fbErr;
-          }
-        }
-        const badge = document.getElementById("resultBadge");
-        badge.className = "pill warn";
-        badge.textContent = `❌ Inference error: ${err.message || err}`;
-        setStatus(`❌ Inference error: <code>${err.message || err}</code>`, false);
-      } finally {
-        if (!retriedWasm) {
-          state.running = false;
-          runBtn.textContent = I18N[curLang].runBtn;
-          runBtn.disabled = !state.ready;
-          loadBtn.disabled = false;
-        }
-      }
+      activeReqId += 1;
+      worker.postMessage({ type: "infer", reqId: activeReqId, prompt, labels, mode });
     }
 
-    document.getElementById("runBtn").onclick = () => runInference(false);
+    document.getElementById("runBtn").onclick = () => runInference();
     applyLang(curLang, true);
   </script>
 </body>
